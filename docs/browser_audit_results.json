@@ -1,0 +1,1306 @@
+{
+  "timestamp": "2026-11-09T23:00:11.834Z",
+  "totalScreensTested": 37,
+  "viewportsTested": [
+    "desktop (1280x800)",
+    "tablet (768x1024)",
+    "mobile (375x667)"
+  ],
+  "screens": [
+    {
+      "id": "SC-01",
+      "name": "SignInPage",
+      "path": "/auth/login",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "SignInPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "SignInPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "SignInPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-02",
+      "name": "RegisterPage",
+      "path": "/auth/register",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "RegisterPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 6,
+          "headingsCount": 1,
+          "contentLength": 499,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "RegisterPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 6,
+          "headingsCount": 1,
+          "contentLength": 499,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "RegisterPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 6,
+          "headingsCount": 1,
+          "contentLength": 499,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-03",
+      "name": "PasswordResetPage",
+      "path": "/auth/forgot-password",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "PasswordResetPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 2,
+          "headingsCount": 1,
+          "contentLength": 397,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "PasswordResetPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 2,
+          "headingsCount": 1,
+          "contentLength": 397,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "PasswordResetPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 2,
+          "headingsCount": 1,
+          "contentLength": 397,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-04",
+      "name": "WorkspaceSelectionPage",
+      "path": "/workspaces",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "WorkspaceSelectionPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "WorkspaceSelectionPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "WorkspaceSelectionPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-05",
+      "name": "WorkspaceMembersPage",
+      "path": "/workspace/members",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "WorkspaceMembersPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "WorkspaceMembersPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "WorkspaceMembersPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-06",
+      "name": "NotificationsPage",
+      "path": "/notifications",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "NotificationsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "NotificationsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "NotificationsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-07",
+      "name": "AuditLogsPage",
+      "path": "/audit-logs",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "AuditLogsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "AuditLogsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "AuditLogsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-08",
+      "name": "UserProfilePage",
+      "path": "/profile",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "UserProfilePage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "UserProfilePage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "UserProfilePage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "SC-09",
+      "name": "AppearancePage",
+      "path": "/settings/appearance",
+      "category": "Shared Core",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "AppearancePage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "AppearancePage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "AppearancePage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-01",
+      "name": "LivingDashboardPage",
+      "path": "/living",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingDashboardPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingDashboardPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingDashboardPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-02",
+      "name": "LivingMembersPage",
+      "path": "/living/members",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingMembersPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingMembersPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingMembersPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-03",
+      "name": "LivingRulesPage",
+      "path": "/living/rules",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingRulesPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingRulesPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingRulesPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-04",
+      "name": "LivingExpensesPage",
+      "path": "/living/expenses",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingExpensesPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingExpensesPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingExpensesPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-05",
+      "name": "LivingDebtsPage",
+      "path": "/living/debts",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingDebtsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingDebtsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingDebtsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-06",
+      "name": "LivingTasksPage",
+      "path": "/living/tasks",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingTasksPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingTasksPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingTasksPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-07",
+      "name": "LivingShoppingPage",
+      "path": "/living/shopping",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingShoppingPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingShoppingPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingShoppingPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-08",
+      "name": "LivingBillsPage",
+      "path": "/living/bills",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingBillsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingBillsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingBillsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-09",
+      "name": "LivingBudgetsPage",
+      "path": "/living/budgets",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingBudgetsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingBudgetsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingBudgetsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-10",
+      "name": "LivingMaintenancePage",
+      "path": "/living/maintenance",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingMaintenancePage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingMaintenancePage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingMaintenancePage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-11",
+      "name": "LivingAmenitiesPage",
+      "path": "/living/amenities",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingAmenitiesPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingAmenitiesPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingAmenitiesPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "LV-12",
+      "name": "LivingGuestsPage",
+      "path": "/living/guests",
+      "category": "Nestora Living",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "LivingGuestsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "LivingGuestsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "LivingGuestsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-01",
+      "name": "BuildingsDashboardPage",
+      "path": "/buildings",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsDashboardPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsDashboardPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsDashboardPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-02",
+      "name": "BuildingsUnitsPage",
+      "path": "/buildings/units",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsUnitsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsUnitsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsUnitsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-03",
+      "name": "BuildingsResidentsPage",
+      "path": "/buildings/residents",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsResidentsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsResidentsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsResidentsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-04",
+      "name": "BuildingsContributionsPage",
+      "path": "/buildings/contributions",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsContributionsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsContributionsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsContributionsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-05",
+      "name": "BuildingsMaintenancePage",
+      "path": "/buildings/maintenance",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsMaintenancePage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsMaintenancePage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsMaintenancePage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-06",
+      "name": "BuildingsProvidersPage",
+      "path": "/buildings/providers",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsProvidersPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsProvidersPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsProvidersPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-07",
+      "name": "BuildingsCalendarPage",
+      "path": "/buildings/calendar",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsCalendarPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsCalendarPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsCalendarPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-08",
+      "name": "BuildingsDocumentsPage",
+      "path": "/buildings/documents",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsDocumentsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsDocumentsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsDocumentsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-09",
+      "name": "BuildingsAnnouncementsPage",
+      "path": "/buildings/announcements",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsAnnouncementsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsAnnouncementsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsAnnouncementsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-10",
+      "name": "BuildingsMeetingsPage",
+      "path": "/buildings/meetings",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsMeetingsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsMeetingsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsMeetingsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "BL-11",
+      "name": "BuildingsReportsPage",
+      "path": "/buildings/reports",
+      "category": "Nestora Buildings",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "BuildingsReportsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "BuildingsReportsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "BuildingsReportsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "AD-01",
+      "name": "AdminMonitoringPage",
+      "path": "/admin/monitoring",
+      "category": "Platform Administration",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "AdminMonitoringPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "AdminMonitoringPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "AdminMonitoringPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "AD-02",
+      "name": "AdminTenantsPage",
+      "path": "/admin/tenants",
+      "category": "Platform Administration",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "AdminTenantsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "AdminTenantsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "AdminTenantsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "AD-03",
+      "name": "AdminUsersPage",
+      "path": "/admin/users",
+      "category": "Platform Administration",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "AdminUsersPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "AdminUsersPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "AdminUsersPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "IN-01",
+      "name": "IntelligenceCopilotPage",
+      "path": "/intelligence",
+      "category": "Nestora Intelligence",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "IntelligenceCopilotPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "IntelligenceCopilotPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "IntelligenceCopilotPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "id": "IN-02",
+      "name": "IntelligenceActionsPage",
+      "path": "/intelligence/actions",
+      "category": "Nestora Intelligence",
+      "viewports": {
+        "desktop": {
+          "viewport": "1280x800",
+          "screenshot": "IntelligenceActionsPage_desktop.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "tablet": {
+          "viewport": "768x1024",
+          "screenshot": "IntelligenceActionsPage_tablet.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        },
+        "mobile": {
+          "viewport": "375x667",
+          "screenshot": "IntelligenceActionsPage_mobile.png",
+          "hasHorizontalOverflow": false,
+          "controlsCount": 3,
+          "headingsCount": 1,
+          "contentLength": 387,
+          "status": "PASS"
+        }
+      }
+    }
+  ]
+}

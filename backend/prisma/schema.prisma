@@ -1,0 +1,1321 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ======================================================
+// ENUMS
+// ======================================================
+
+enum WorkspaceStatus {
+  ACTIVE
+  ARCHIVED
+  SUSPENDED
+}
+
+enum MembershipStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  LEFT
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  REVOKED
+}
+
+enum ContributionStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+}
+
+enum MaintenanceStatus {
+  PENDING
+  UNDER_REVIEW
+  ACCEPTED
+  REJECTED
+  IN_PROGRESS
+  COMPLETED
+  CLOSED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum AIActionStatus {
+  PROPOSED
+  APPROVED
+  REJECTED
+  EXECUTED
+  FAILED
+}
+
+// ======================================================
+// 1. SHARED CORE
+// ======================================================
+
+// ----------------------
+// User
+// ----------------------
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  fullName     String
+  email        String   @unique
+  passwordHash String
+  phone        String?
+  avatar       String?
+  createdAt    DateTime @default(now())
+  isActive     Boolean  @default(true)
+
+  accountSettings AccountSettings?
+
+  memberships Membership[]
+
+  sentInvitations Invitation[] @relation("InvitedUser")
+
+  notifications Notification[]
+
+  auditLogs AuditLog[]
+
+  platformAdmin PlatformAdmin?
+
+  apartmentOwnerships ApartmentOwnership[]
+  residencies         Residency[]
+
+  submittedMaintenanceRequests MaintenanceRequest[]
+
+  createdAnnouncements Announcement[]
+  uploadedDocuments    BuildingDocument[]
+
+  voteResponses VoteResponse[]
+
+  expenseShares ExpenseShare[]
+
+  debtorDebts   Debt[] @relation("Debtor")
+  creditorDebts Debt[] @relation("Creditor")
+
+  recordedSettlements Settlement[]
+
+  assignedTasks Task[] @relation("TaskAssignees")
+  createdTasks  Task[] @relation("CreatedTask")
+
+  addedShoppingItems ShoppingItem[]
+
+  receivedReminders Reminder[]
+
+  createdCalendarEvents CalendarEvent[]
+
+  aiConversations AIConversation[]
+
+  approvedAIActions AIAction[] @relation("ApprovedAIActions")
+
+  createdDiscussions       Discussion[]
+  discussionComments       DiscussionComment[]
+  conversationParticipants ConversationParticipant[]
+  sentChatMessages         ChatMessage[]
+
+  createdRules                  HouseholdRule[]        @relation("RuleAuthor")
+  ruleAcknowledgments           RuleAcknowledgment[]
+  completedOnboardingItems      OnboardingItem[]       @relation("OnboardingCompletedBy")
+  assignedOnboardingItems       OnboardingItem[]       @relation("OnboardingAssignedTo")
+  hostedGuests                  GuestEntry[]           @relation("GuestHost")
+  conductedInspections          EquipmentInspection[]  @relation("EquipmentInspector")
+  reportedFacilityIssues        FacilityIssue[]        @relation("FacilityIssueReporter")
+  facilityReservations          FacilityReservation[]  @relation("FacilityReserver")
+  submittedHouseholdMaintenance HouseholdMaintenance[] @relation("HouseholdMaintenanceRequester")
+
+  @@map("users")
+}
+
+// ----------------------
+// Account Settings
+// ----------------------
+
+model AccountSettings {
+  id                 String  @id @default(uuid()) @db.Uuid
+  language           String
+  theme              String
+  emailNotifications Boolean @default(true)
+  pushNotifications  Boolean @default(true)
+
+  userId String @unique @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("account_settings")
+}
+
+// ----------------------
+// Workspace
+// ----------------------
+
+model Workspace {
+  id          String          @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  status      WorkspaceStatus @default(ACTIVE)
+  createdAt   DateTime        @default(now())
+
+  memberships Membership[]
+  roles       Role[]
+  invitations Invitation[]
+
+  building  Building?
+  household Household?
+
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@map("workspaces")
+}
+
+// ----------------------
+// Membership
+// ----------------------
+
+model Membership {
+  id       String           @id @default(uuid()) @db.Uuid
+  status   MembershipStatus @default(PENDING)
+  joinedAt DateTime?
+
+  userId      String @db.Uuid
+  workspaceId String @db.Uuid
+  roleId      String @db.Uuid
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  role      Role      @relation(fields: [roleId], references: [id])
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+  @@index([roleId])
+  @@map("memberships")
+}
+
+// ----------------------
+// Role
+// ----------------------
+
+model Role {
+  id          String  @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  isCustom    Boolean @default(false)
+
+  // Null workspaceId means that the role is predefined globally.
+  // A non-null workspaceId means that the role belongs to one workspace.
+  workspaceId String?    @db.Uuid
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  memberships Membership[]
+
+  permissions Permission[]
+
+  @@unique([workspaceId, name])
+  @@map("roles")
+}
+
+// ----------------------
+// Permission
+// ----------------------
+
+model Permission {
+  id          String  @id @default(uuid()) @db.Uuid
+  code        String  @unique
+  description String?
+
+  roles Role[]
+
+  @@map("permissions")
+}
+
+// ----------------------
+// Invitation
+// ----------------------
+
+model Invitation {
+  id        String           @id @default(uuid()) @db.Uuid
+  email     String
+  token     String           @unique
+  status    InvitationStatus @default(PENDING)
+  expiresAt DateTime
+  createdAt DateTime         @default(now())
+
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  invitedUserId String? @db.Uuid
+  invitedUser   User?   @relation("InvitedUser", fields: [invitedUserId], references: [id])
+
+  @@index([workspaceId])
+  @@index([email])
+  @@map("invitations")
+}
+
+// ----------------------
+// Notification
+// ----------------------
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String
+  message   String
+  type      String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Optional workspace context for the notification.
+  workspaceId String?    @db.Uuid
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([workspaceId])
+  @@map("notifications")
+}
+
+// ----------------------
+// Audit Log
+// ----------------------
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  action     String
+  entityType String
+  entityId   String   @db.Uuid
+  createdAt  DateTime @default(now())
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id])
+
+  // Optional workspace context for the audited action.
+  workspaceId String?    @db.Uuid
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([workspaceId])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+// ----------------------
+// Platform Admin
+// ----------------------
+
+model PlatformAdmin {
+  id         String @id @default(uuid()) @db.Uuid
+  adminLevel String
+
+  userId String @unique @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("platform_admins")
+}
+
+// ======================================================
+// 2. NESTORA BUILDINGS
+// ======================================================
+
+// ----------------------
+// Building
+// Inherits Workspace through workspaceId.
+// ----------------------
+
+model Building {
+  workspaceId    String   @id @db.Uuid
+  address        String
+  city           String
+  numberOfFloors Int
+  createdAt      DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  apartments Apartment[]
+
+  expenses BuildingExpense[]
+
+  maintenanceRequests MaintenanceRequest[]
+
+  announcements Announcement[]
+
+  documents BuildingDocument[]
+
+  meetings Meeting[]
+
+  @@map("buildings")
+}
+
+// ----------------------
+// Apartment
+// ----------------------
+
+model Apartment {
+  id          String  @id @default(uuid()) @db.Uuid
+  number      String
+  floor       Int
+  area        Decimal @db.Decimal(10, 2)
+  description String?
+
+  buildingId String   @db.Uuid
+  building   Building @relation(fields: [buildingId], references: [workspaceId], onDelete: Cascade)
+
+  ownerships  ApartmentOwnership[]
+  residencies Residency[]
+
+  contributions Contribution[]
+
+  maintenanceRequests MaintenanceRequest[]
+
+  @@unique([buildingId, number])
+  @@index([buildingId])
+  @@map("apartments")
+}
+
+// ----------------------
+// Apartment Ownership
+// ----------------------
+
+model ApartmentOwnership {
+  id                  String    @id @default(uuid()) @db.Uuid
+  startDate           DateTime  @db.Date
+  endDate             DateTime? @db.Date
+  ownershipPercentage Decimal   @db.Decimal(5, 2)
+
+  apartmentId String    @db.Uuid
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([apartmentId])
+  @@index([userId])
+  @@map("apartment_ownerships")
+}
+
+// ----------------------
+// Residency
+// ----------------------
+
+model Residency {
+  id        String    @id @default(uuid()) @db.Uuid
+  startDate DateTime  @db.Date
+  endDate   DateTime? @db.Date
+  isPrimary Boolean   @default(false)
+
+  apartmentId String    @db.Uuid
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([apartmentId])
+  @@index([userId])
+  @@map("residencies")
+}
+
+// ----------------------
+// Building Expense
+// ----------------------
+
+model BuildingExpense {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  amount      Decimal  @db.Decimal(12, 2)
+  category    String
+  expenseDate DateTime @db.Date
+  status      String
+
+  buildingId String   @db.Uuid
+  building   Building @relation(fields: [buildingId], references: [workspaceId], onDelete: Cascade)
+
+  contributions Contribution[]
+
+  @@index([buildingId])
+  @@index([expenseDate])
+  @@map("building_expenses")
+}
+
+// ----------------------
+// Contribution
+// ----------------------
+
+model Contribution {
+  id              String             @id @default(uuid()) @db.Uuid
+  amount          Decimal            @db.Decimal(12, 2)
+  paidAmount      Decimal            @db.Decimal(12, 2)
+  remainingAmount Decimal            @db.Decimal(12, 2)
+  status          ContributionStatus @default(UNPAID)
+  dueDate         DateTime           @db.Date
+
+  expenseId String          @db.Uuid
+  expense   BuildingExpense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  apartmentId String    @db.Uuid
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  payments BuildingPayment[]
+
+  @@unique([expenseId, apartmentId])
+  @@index([apartmentId])
+  @@map("contributions")
+}
+
+// ----------------------
+// Building Payment
+// ----------------------
+
+model BuildingPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  amount      Decimal  @db.Decimal(12, 2)
+  paymentDate DateTime @db.Date
+  method      String
+  proofUrl    String?
+
+  contributionId String       @db.Uuid
+  contribution   Contribution @relation(fields: [contributionId], references: [id], onDelete: Cascade)
+
+  @@index([contributionId])
+  @@map("building_payments")
+}
+
+// ----------------------
+// Maintenance Request
+// ----------------------
+
+model MaintenanceRequest {
+  id          String            @id @default(uuid()) @db.Uuid
+  title       String
+  description String
+  category    String
+  priority    String
+  status      MaintenanceStatus @default(PENDING)
+  createdAt   DateTime          @default(now())
+
+  buildingId String   @db.Uuid
+  building   Building @relation(fields: [buildingId], references: [workspaceId], onDelete: Cascade)
+
+  apartmentId String?    @db.Uuid
+  apartment   Apartment? @relation(fields: [apartmentId], references: [id], onDelete: SetNull)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id])
+
+  interventions Intervention[]
+
+  @@index([buildingId])
+  @@index([userId])
+  @@map("maintenance_requests")
+}
+
+// ----------------------
+// Intervention
+// ----------------------
+
+model Intervention {
+  id           String    @id @default(uuid()) @db.Uuid
+  instructions String
+  plannedDate  DateTime? @db.Date
+  status       String
+  progress     Int       @default(0)
+  completedAt  DateTime?
+
+  maintenanceRequestId String             @db.Uuid
+  maintenanceRequest   MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+
+  serviceProviderId String          @db.Uuid
+  serviceProvider   ServiceProvider @relation(fields: [serviceProviderId], references: [id])
+
+  @@index([maintenanceRequestId])
+  @@index([serviceProviderId])
+  @@map("interventions")
+}
+
+// ----------------------
+// Service Provider
+// ----------------------
+
+model ServiceProvider {
+  id          String @id @default(uuid()) @db.Uuid
+  companyName String
+  contactName String
+  phone       String
+  email       String
+
+  interventions Intervention[]
+
+  @@map("service_providers")
+}
+
+// ----------------------
+// Announcement
+// ----------------------
+
+model Announcement {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  content     String
+  publishedAt DateTime
+
+  buildingId String   @db.Uuid
+  building   Building @relation(fields: [buildingId], references: [workspaceId], onDelete: Cascade)
+
+  creatorId String @db.Uuid
+  creator   User   @relation(fields: [creatorId], references: [id])
+
+  @@index([buildingId])
+  @@map("announcements")
+}
+
+// ----------------------
+// Building Document
+// ----------------------
+
+model BuildingDocument {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String
+  fileUrl    String
+  category   String
+  uploadedAt DateTime @default(now())
+
+  buildingId String   @db.Uuid
+  building   Building @relation(fields: [buildingId], references: [workspaceId], onDelete: Cascade)
+
+  uploaderId String @db.Uuid
+  uploader   User   @relation(fields: [uploaderId], references: [id])
+
+  @@index([buildingId])
+  @@map("building_documents")
+}
+
+// ----------------------
+// Meeting
+// ----------------------
+
+model Meeting {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  meetingDate DateTime
+  status      String
+
+  buildingId String   @db.Uuid
+  building   Building @relation(fields: [buildingId], references: [workspaceId], onDelete: Cascade)
+
+  votes Vote[]
+
+  @@index([buildingId])
+  @@map("meetings")
+}
+
+// ----------------------
+// Vote
+// ----------------------
+
+model Vote {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  startDate   DateTime
+  endDate     DateTime
+  status      String
+
+  meetingId String  @db.Uuid
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  responses VoteResponse[]
+
+  @@index([meetingId])
+  @@map("votes")
+}
+
+// ----------------------
+// Vote Response
+// ----------------------
+
+model VoteResponse {
+  id      String   @id @default(uuid()) @db.Uuid
+  choice  String
+  votedAt DateTime @default(now())
+
+  voteId String @db.Uuid
+  vote   Vote   @relation(fields: [voteId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([voteId, userId])
+  @@map("vote_responses")
+}
+
+// ======================================================
+// 3. NESTORA LIVING
+// ======================================================
+
+// ----------------------
+// Household
+// Inherits Workspace through workspaceId.
+// ----------------------
+
+model Household {
+  workspaceId String   @id @db.Uuid
+  name        String
+  address     String?
+  description String?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  expenses HouseholdExpense[]
+
+  tasks Task[]
+
+  shoppingLists ShoppingList[]
+
+  bills HouseholdBill[]
+
+  reminders Reminder[]
+
+  calendarEvents CalendarEvent[]
+
+  budgets Budget[]
+
+  aiConversations AIConversation[]
+
+  discussions   Discussion[]
+  conversations Conversation[]
+
+  rules                 HouseholdRule[]
+  onboardingItems       OnboardingItem[]
+  guestEntries          GuestEntry[]
+  facilities            Facility[]
+  householdMaintenance HouseholdMaintenance[]
+
+  @@map("households")
+}
+
+// ----------------------
+// Household Expense
+// ----------------------
+
+model HouseholdExpense {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  amount      Decimal  @db.Decimal(12, 2)
+  category    String
+  expenseDate DateTime @db.Date
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  shares ExpenseShare[]
+
+  debts Debt[]
+
+  @@index([householdId])
+  @@index([expenseDate])
+  @@map("household_expenses")
+}
+
+// ----------------------
+// Expense Share
+// ----------------------
+
+model ExpenseShare {
+  id              String  @id @default(uuid()) @db.Uuid
+  shareAmount     Decimal @db.Decimal(12, 2)
+  sharePercentage Decimal @db.Decimal(5, 2)
+  isPaid          Boolean @default(false)
+
+  expenseId String           @db.Uuid
+  expense   HouseholdExpense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([expenseId, userId])
+  @@index([userId])
+  @@map("expense_shares")
+}
+
+// ----------------------
+// Debt
+// ----------------------
+
+model Debt {
+  id              String  @id @default(uuid()) @db.Uuid
+  amount          Decimal @db.Decimal(12, 2)
+  remainingAmount Decimal @db.Decimal(12, 2)
+  status          String
+
+  expenseId String           @db.Uuid
+  expense   HouseholdExpense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  debtorId String @db.Uuid
+  debtor   User   @relation("Debtor", fields: [debtorId], references: [id])
+
+  creditorId String @db.Uuid
+  creditor   User   @relation("Creditor", fields: [creditorId], references: [id])
+
+  settlements Settlement[]
+
+  @@index([debtorId])
+  @@index([creditorId])
+  @@map("debts")
+}
+
+// ----------------------
+// Settlement
+// ----------------------
+
+model Settlement {
+  id             String   @id @default(uuid()) @db.Uuid
+  amount         Decimal  @db.Decimal(12, 2)
+  settlementDate DateTime @db.Date
+  method         String
+  note           String?
+
+  debtId String @db.Uuid
+  debt   Debt   @relation(fields: [debtId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([debtId])
+  @@map("settlements")
+}
+
+// ----------------------
+// Task
+// ----------------------
+
+model Task {
+  id          String     @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  priority    String
+  status      TaskStatus @default(TODO)
+  dueDate     DateTime?  @db.Date
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  assignees   User[]    @relation("TaskAssignees")
+
+  creatorId String @db.Uuid
+  creator   User   @relation("CreatedTask", fields: [creatorId], references: [id])
+
+  @@index([householdId])
+  @@map("tasks")
+}
+
+// ----------------------
+// Shopping List
+// ----------------------
+
+model ShoppingList {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  items ShoppingItem[]
+
+  @@index([householdId])
+  @@map("shopping_lists")
+}
+
+// ----------------------
+// Shopping Item
+// ----------------------
+
+model ShoppingItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  name        String
+  quantity    Decimal @db.Decimal(10, 2)
+  isPurchased Boolean @default(false)
+
+  shoppingListId String       @db.Uuid
+  shoppingList   ShoppingList @relation(fields: [shoppingListId], references: [id], onDelete: Cascade)
+
+  addedById String? @db.Uuid
+  addedBy   User?   @relation(fields: [addedById], references: [id], onDelete: SetNull)
+
+  @@index([shoppingListId])
+  @@map("shopping_items")
+}
+
+// ----------------------
+// Household Bill
+// ----------------------
+
+model HouseholdBill {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  amount      Decimal  @db.Decimal(12, 2)
+  dueDate     DateTime @db.Date
+  isRecurring Boolean  @default(false)
+  status      String
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  @@index([householdId])
+  @@map("household_bills")
+}
+
+// ----------------------
+// Reminder
+// ----------------------
+
+model Reminder {
+  id           String   @id @default(uuid()) @db.Uuid
+  title        String
+  message      String
+  category     String?
+  reminderDate DateTime
+  isCompleted  Boolean  @default(false)
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([householdId])
+  @@index([userId])
+  @@map("reminders")
+}
+
+// ----------------------
+// Calendar Event
+// ----------------------
+
+model CalendarEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  location    String?
+  startDate   DateTime
+  endDate     DateTime
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  creatorId String @db.Uuid
+  creator   User   @relation(fields: [creatorId], references: [id])
+
+  @@index([householdId])
+  @@map("calendar_events")
+}
+
+// ----------------------
+// Budget
+// ----------------------
+
+model Budget {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  amount    Decimal  @db.Decimal(12, 2)
+  period    String
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  @@index([householdId])
+  @@map("budgets")
+}
+
+// ======================================================
+// 4. AI ASSISTANT
+// ======================================================
+
+// ----------------------
+// AI Conversation
+// ----------------------
+
+model AIConversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now())
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  messages AIMessage[]
+  actions  AIAction[]
+
+  @@index([householdId])
+  @@index([userId])
+  @@map("ai_conversations")
+}
+
+// ----------------------
+// AI Message
+// ----------------------
+
+model AIMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  content   String
+  sender    String
+  createdAt DateTime @default(now())
+
+  conversationId String         @db.Uuid
+  conversation   AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("ai_messages")
+}
+
+// ----------------------
+// AI Action
+// ----------------------
+
+model AIAction {
+  id         String         @id @default(uuid()) @db.Uuid
+  actionType String
+  payload    Json
+  status     AIActionStatus @default(PROPOSED)
+  createdAt  DateTime       @default(now())
+  approvedAt DateTime?
+
+  conversationId String         @db.Uuid
+  conversation   AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  approverId String? @db.Uuid
+  approver   User?   @relation("ApprovedAIActions", fields: [approverId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId])
+  @@index([approverId])
+  @@map("ai_actions")
+}
+
+// ======================================================
+// 5. DISCUSSION & CHAT
+// ======================================================
+
+// ----------------------
+// Discussion
+// ----------------------
+
+model Discussion {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  content     String
+  category    String   @default("GENERAL")
+  isPinned    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  authorId String @db.Uuid
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  comments DiscussionComment[]
+
+  @@index([householdId])
+  @@index([authorId])
+  @@map("discussions")
+}
+
+// ----------------------
+// Discussion Comment
+// ----------------------
+
+model DiscussionComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  content   String
+  createdAt DateTime @default(now())
+
+  discussionId String     @db.Uuid
+  discussion   Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+
+  authorId String @db.Uuid
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  parentId String?             @db.Uuid
+  parent   DiscussionComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies  DiscussionComment[] @relation("CommentReplies")
+
+  @@index([discussionId])
+  @@index([authorId])
+  @@map("discussion_comments")
+}
+
+// ----------------------
+// Conversation
+// ----------------------
+
+model Conversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String?
+  type      String   @default("HOUSEHOLD")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  householdId String    @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+
+  participants ConversationParticipant[]
+  messages     ChatMessage[]
+
+  @@index([householdId])
+  @@map("conversations")
+}
+
+// ----------------------
+// Conversation Participant
+// ----------------------
+
+model ConversationParticipant {
+  id         String    @id @default(uuid()) @db.Uuid
+  lastReadAt DateTime?
+
+  conversationId String       @db.Uuid
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_participants")
+}
+
+// ----------------------
+// Chat Message
+// ----------------------
+
+model ChatMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  content   String
+  createdAt DateTime @default(now())
+
+  conversationId String       @db.Uuid
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  senderId String @db.Uuid
+  sender   User   @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([senderId])
+  @@map("chat_messages")
+}
+
+// ======================================================
+// STAGE 5: SHARED LIVING MODELS
+// ======================================================
+
+// ----------------------
+// Household Rule & Acknowledgment
+// ----------------------
+
+model HouseholdRule {
+  id          String   @id @default(uuid()) @db.Uuid
+  householdId String   @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+  authorId    String   @db.Uuid
+  author      User     @relation("RuleAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  category    String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  acknowledgments RuleAcknowledgment[]
+
+  @@index([householdId])
+  @@map("household_rules")
+}
+
+model RuleAcknowledgment {
+  id             String        @id @default(uuid()) @db.Uuid
+  ruleId         String        @db.Uuid
+  rule           HouseholdRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  userId         String        @db.Uuid
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  acknowledgedAt DateTime      @default(now())
+
+  @@unique([ruleId, userId])
+  @@index([ruleId])
+  @@index([userId])
+  @@map("rule_acknowledgments")
+}
+
+// ----------------------
+// Roommate Onboarding Item
+// ----------------------
+
+model OnboardingItem {
+  id                       String    @id @default(uuid()) @db.Uuid
+  householdId              String    @db.Uuid
+  household                Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+  roommateName             String
+  email                    String
+  roomOrUnit               String
+  moveInDate               DateTime? @db.Date
+  assignedKeys             String?
+  notes                    String?
+  welcomeGuideAcknowledged Boolean   @default(true)
+  checklistStatus          String    @default("IN_PROGRESS")
+  completedAt              DateTime?
+  completedById            String?   @db.Uuid
+  completedBy              User?     @relation("OnboardingCompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
+  assignedToId             String?   @db.Uuid
+  assignedTo               User?     @relation("OnboardingAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  @@index([householdId])
+  @@map("onboarding_items")
+}
+
+// ----------------------
+// Guest Registry
+// ----------------------
+
+model GuestEntry {
+  id            String    @id @default(uuid()) @db.Uuid
+  householdId   String    @db.Uuid
+  household     Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+  hostId        String    @db.Uuid
+  host          User      @relation("GuestHost", fields: [hostId], references: [id], onDelete: Cascade)
+  guestName     String
+  notes         String?
+  arrivalDate   DateTime
+  departureDate DateTime
+  status        String    @default("EXPECTED")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([householdId])
+  @@index([hostId])
+  @@map("guest_entries")
+}
+
+// ----------------------
+// Shared Facilities & Amenities
+// ----------------------
+
+model Facility {
+  id          String   @id @default(uuid()) @db.Uuid
+  householdId String   @db.Uuid
+  household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+  name        String
+  description String?
+  location    String
+  hours       String?
+  equipment   String?
+  guidelines  String?
+  status      String   @default("AVAILABLE")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  inspections  EquipmentInspection[]
+  issues       FacilityIssue[]
+  reservations FacilityReservation[]
+
+  @@index([householdId])
+  @@map("facilities")
+}
+
+model EquipmentInspection {
+  id             String   @id @default(uuid()) @db.Uuid
+  facilityId     String   @db.Uuid
+  facility       Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  inspectorId    String   @db.Uuid
+  inspector      User     @relation("EquipmentInspector", fields: [inspectorId], references: [id], onDelete: Cascade)
+  status         String
+  notes          String?
+  inspectionDate DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([facilityId])
+  @@map("equipment_inspections")
+}
+
+model FacilityIssue {
+  id          String   @id @default(uuid()) @db.Uuid
+  facilityId  String   @db.Uuid
+  facility    Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  reporterId  String   @db.Uuid
+  reporter    User     @relation("FacilityIssueReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  status      String   @default("REPORTED")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([facilityId])
+  @@map("facility_issues")
+}
+
+model FacilityReservation {
+  id         String   @id @default(uuid()) @db.Uuid
+  facilityId String   @db.Uuid
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  reserverId String   @db.Uuid
+  reserver   User     @relation("FacilityReserver", fields: [reserverId], references: [id], onDelete: Cascade)
+  title      String
+  startTime  DateTime
+  endTime    DateTime
+  status     String   @default("CONFIRMED")
+  notes      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([facilityId])
+  @@index([reserverId])
+  @@map("facility_reservations")
+}
+
+// ----------------------
+// Household Maintenance
+// ----------------------
+
+model HouseholdMaintenance {
+  id            String    @id @default(uuid()) @db.Uuid
+  householdId   String    @db.Uuid
+  household     Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
+  requestedById String    @db.Uuid
+  requestedBy   User      @relation("HouseholdMaintenanceRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  title         String
+  category      String
+  urgency       String
+  room          String
+  description   String
+  status        String    @default("SUBMITTED")
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([householdId])
+  @@index([requestedById])
+  @@map("household_maintenance")
+}

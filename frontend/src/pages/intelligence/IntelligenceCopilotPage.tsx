@@ -58,7 +58,7 @@ export const IntelligenceCopilotPage: React.FC = () => {
         <Button
           variant="secondary"
           icon={<Clock className="w-4 h-4" />}
-          onClick={() => navigate('/intelligence/actions')}
+          onClick={() => navigate('/app/intelligence/actions')}
         >
           View Approval Queue ({pendingActions.length})
         </Button>

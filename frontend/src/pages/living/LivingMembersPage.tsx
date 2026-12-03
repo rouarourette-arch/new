@@ -24,24 +24,20 @@ export const LivingMembersPage: React.FC = () => {
   const [selectedMember, setSelectedMember] = useState<WorkspaceMember | null>(null);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
 
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [room, setRoom] = useState('Bedroom E');
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
-  const handleInvite = (e: React.FormEvent) => {
+  const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !email) return;
-    inviteMember({
-      userId: `usr_${Date.now()}`,
-      name,
-      email,
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      role: 'ROOMMATE',
-      unitOrRoom: room,
-    });
-    setIsInviteOpen(false);
-    setName('');
-    setEmail('');
+    if (!email) return;
+    setInviteError(null);
+    try {
+      await inviteMember({ email, role: 'ROOMMATE' });
+      setIsInviteOpen(false);
+      setEmail('');
+    } catch (error) {
+      setInviteError(error instanceof Error ? error.message : 'Invitation could not be sent.');
+    }
   };
 
   return (
@@ -52,7 +48,7 @@ export const LivingMembersPage: React.FC = () => {
             Roommates & Members Profile Roster
           </h1>
           <p className="text-sm text-[#78847C] dark:text-[#B1BDB4] mt-0.5">
-            Profiles, room assignments, chore points, and contacts for {activeWorkspace.name}
+            Profiles, room assignments, chore points, and contacts for {activeWorkspace?.name}
           </p>
         </div>
         <Button
@@ -79,12 +75,7 @@ export const LivingMembersPage: React.FC = () => {
               <div className="space-y-4">
                 <div className="flex items-start justify-between">
                   <div className="relative">
-                    <img
-                      src={member.avatarUrl}
-                      alt={member.name}
-                      className="w-14 h-14 rounded-2xl object-cover border-2 border-[#E7EFE8] dark:border-[#354A3D] shadow-sm"
-                    />
-                    <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-white dark:border-[#26372E]" />
+                    {member.avatarUrl ? <img src={member.avatarUrl} alt={member.name} className="w-14 h-14 rounded-2xl object-cover border-2 border-[#E7EFE8] dark:border-[#354A3D] shadow-sm" /> : <div aria-label="Profile image unavailable" className="w-14 h-14 rounded-2xl border-2 border-[#E7EFE8] dark:border-[#354A3D] bg-[#F3F5F2] dark:bg-[#1D2A23]" />}
                   </div>
                   <Badge
                     variant={member.role === 'WORKSPACE_MANAGER' ? 'primary' : 'neutral'}
@@ -127,7 +118,7 @@ export const LivingMembersPage: React.FC = () => {
                     <span>Chore Score:</span>
                   </div>
                   <span className="font-bold text-[#234B3A] dark:text-[#8FAF9A]">
-                    {completedPoints + 25} pts
+                    {completedPoints} pts
                   </span>
                 </div>
               </div>
@@ -153,15 +144,11 @@ export const LivingMembersPage: React.FC = () => {
           isOpen={true}
           onClose={() => setSelectedMember(null)}
           title={selectedMember.name}
-          description={`Roommate Profile in ${activeWorkspace.name}`}
+          description={`Roommate Profile in ${activeWorkspace?.name}`}
         >
           <div className="space-y-4">
             <div className="flex items-center gap-4">
-              <img
-                src={selectedMember.avatarUrl}
-                alt={selectedMember.name}
-                className="w-16 h-16 rounded-2xl object-cover border"
-              />
+              {selectedMember.avatarUrl ? <img src={selectedMember.avatarUrl} alt={selectedMember.name} className="w-16 h-16 rounded-2xl object-cover border" /> : <div aria-label="Profile image unavailable" className="w-16 h-16 rounded-2xl border bg-[#F3F5F2] dark:bg-[#1D2A23]" />}
               <div>
                 <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
                   {selectedMember.name}
@@ -187,7 +174,7 @@ export const LivingMembersPage: React.FC = () => {
               <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#1D2A23]">
                 <span className="text-[#78847C] dark:text-[#B1BDB4]">Tenancy Status</span>
                 <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  Verified Resident
+                  Active workspace membership
                 </p>
               </div>
             </div>
@@ -210,13 +197,6 @@ export const LivingMembersPage: React.FC = () => {
       >
         <form onSubmit={handleInvite} className="space-y-4">
           <Input
-            label="Roommate Name"
-            placeholder="e.g. Liam Evans"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
-          <Input
             label="Email Address"
             type="email"
             placeholder="liam@example.com"
@@ -224,12 +204,7 @@ export const LivingMembersPage: React.FC = () => {
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-          <Input
-            label="Room Assignment"
-            placeholder="e.g. Bedroom B"
-            value={room}
-            onChange={(e) => setRoom(e.target.value)}
-          />
+          {inviteError && <p role="alert" className="text-sm text-red-600">{inviteError}</p>}
           <div className="flex justify-end gap-3 pt-3">
             <Button variant="ghost" type="button" onClick={() => setIsInviteOpen(false)}>
               Cancel

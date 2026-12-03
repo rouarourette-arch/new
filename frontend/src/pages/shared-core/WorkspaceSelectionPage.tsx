@@ -24,6 +24,7 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { Workspace, WorkspaceType } from '../../types';
+import { getWorkspaceDashboardPath } from '../../services/workspaceCreationFlow';
 
 export const WorkspaceSelectionPage: React.FC = () => {
   const {
@@ -36,15 +37,33 @@ export const WorkspaceSelectionPage: React.FC = () => {
     deleteWorkspace,
   } = useData();
   const navigate = useNavigate();
+  const [switchingWorkspaceId, setSwitchingWorkspaceId] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  const openWorkspace = async (workspace: Workspace) => {
+    if (switchingWorkspaceId) return;
+    setSwitchError(null);
+    if (workspace.id !== activeWorkspace?.id) {
+      setSwitchingWorkspaceId(workspace.id);
+      try {
+        await switchWorkspace(workspace.id);
+      } catch {
+        setSwitchError(`Nestora could not confirm access to ${workspace.name}. Refresh your workspace access and try again.`);
+        setSwitchingWorkspaceId(null);
+        return;
+      }
+      setSwitchingWorkspaceId(null);
+    }
+    navigate(getWorkspaceDashboardPath(workspace), { replace: true });
+  };
 
   // Create Workspace State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [type, setType] = useState<WorkspaceType>('LIVING');
   const [address, setAddress] = useState('');
-  const [city, setCity] = useState('Tunis');
-  const [numberOfFloors, setNumberOfFloors] = useState<number>(4);
-  const [avatar, setAvatar] = useState('🏡');
+  const [city, setCity] = useState('');
+  const [numberOfFloors, setNumberOfFloors] = useState('');
 
   // Edit Workspace State
   const [editWs, setEditWs] = useState<Workspace | null>(null);
@@ -64,22 +83,17 @@ export const WorkspaceSelectionPage: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !address) return;
+    if (!name.trim() || (type === 'BUILDING' && (!address.trim() || !city.trim() || !Number.isInteger(Number(numberOfFloors)) || Number(numberOfFloors) < 1))) return;
     await createWorkspace({
-      name,
+      name: name.trim(),
       type,
-      address,
-      city: type === 'BUILDING' ? city : undefined,
-      numberOfFloors: type === 'BUILDING' ? numberOfFloors : undefined,
-      avatar,
-      role: 'WORKSPACE_OWNER',
-      plan: type === 'LIVING' ? 'Pro Resident' : 'Enterprise Property',
+      ...(type === 'BUILDING' ? { address: address.trim(), city: city.trim(), numberOfFloors: Number(numberOfFloors) } : {}),
     });
     setIsModalOpen(false);
     setName('');
     setAddress('');
-    setCity('Tunis');
-    setNumberOfFloors(4);
+    setCity('');
+    setNumberOfFloors('');
   };
 
   const openEditModal = (ws: Workspace) => {
@@ -118,9 +132,9 @@ export const WorkspaceSelectionPage: React.FC = () => {
     }
   };
 
-  const canManageWorkspace = (ws: Workspace) => {
-    return currentUser.role === 'PLATFORM_ADMIN' || ws.role === 'WORKSPACE_OWNER';
-  };
+  const canEditWorkspace = (ws: Workspace) => currentUser?.isPlatformAdmin === true || ws.permissions?.includes('workspace:edit') === true;
+  const canArchiveWorkspace = (ws: Workspace) => currentUser?.isPlatformAdmin === true || ws.permissions?.includes('workspace:archive') === true;
+  const canCreateWorkspace = currentUser?.isPlatformAdmin === true || currentUser?.onboardingJourney === 'OWNER' || workspaces.some((ws) => String(ws.role) === 'OWNER' || ws.role === 'WORKSPACE_OWNER' || ws.permissions?.includes('workspace:create') === true);
 
   return (
     <div className="space-y-6">
@@ -134,20 +148,22 @@ export const WorkspaceSelectionPage: React.FC = () => {
             Switch between your co-living residences, multi-family buildings, and property portfolios
           </p>
         </div>
-        <Button
+        {canCreateWorkspace && <Button
           variant="primary"
           icon={<Plus className="w-4 h-4" />}
           onClick={() => setIsModalOpen(true)}
         >
           Create Workspace
-        </Button>
+        </Button>}
       </div>
+      {switchError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">{switchError}</p>}
 
       {/* Grid of Workspaces */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {workspaces.map((ws) => {
+        {workspaces.length === 0 ? <Card className="space-y-4 md:col-span-2 lg:col-span-3"><div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E7EFE8] text-[#234B3A] dark:bg-[#354A3D] dark:text-[#8FAF9A]"><Layers className="h-6 w-6" aria-hidden="true" /></div><div><h2 className="text-lg font-bold text-[#202B25] dark:text-[#F1F4F0]">No active workspace memberships</h2><p className="mt-1 text-sm text-[#78847C] dark:text-[#B1BDB4]">Nestora has not returned an active workspace membership for this account.</p></div><div className="flex flex-wrap gap-2">{canCreateWorkspace && <Button onClick={() => setIsModalOpen(true)} icon={<Plus className="h-4 w-4" />}>Create a Workspace</Button>}{currentUser?.onboardingJourney === 'LIVING_MEMBER' && <Button variant="outline" onClick={() => navigate('/app/living/discovery')}>Discover Living workspaces</Button>}{currentUser?.onboardingJourney === 'BUILDINGS_MEMBER' && <Button variant="outline" onClick={() => navigate('/app/buildings/discovery')}>Discover Buildings workspaces</Button>}</div></Card> : workspaces.map((ws) => {
           const isActive = ws.id === activeWorkspace?.id;
-          const userCanManage = canManageWorkspace(ws);
+          const userCanEdit = canEditWorkspace(ws);
+          const userCanArchive = canArchiveWorkspace(ws);
 
           return (
             <Card
@@ -161,20 +177,20 @@ export const WorkspaceSelectionPage: React.FC = () => {
               <div className="space-y-4">
                 <div className="flex items-start justify-between">
                   <div className="w-12 h-12 rounded-2xl bg-[#E7EFE8] dark:bg-[#354A3D] text-2xl flex items-center justify-center shadow-sm">
-                    {ws.avatar}
+                    {ws.type === 'LIVING' ? <Home className="h-6 w-6 text-[#234B3A] dark:text-[#8FAF9A]" aria-hidden="true" /> : <Building2 className="h-6 w-6 text-[#234B3A] dark:text-[#8FAF9A]" aria-hidden="true" />}
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     {isActive ? (
                       <Badge variant="success" dot size="sm">
                         Active Workspace
                       </Badge>
-                    ) : (
+                    ) : ws.plan ? (
                       <Badge variant="neutral" size="sm">
                         {ws.plan}
                       </Badge>
-                    )}
+                    ) : null}
                     <span className="text-[11px] font-semibold text-[#78847C] dark:text-[#B1BDB4]">
-                      {ws.role.replace('_', ' ')}
+                      {ws.role.replace(/_/g, ' ')}
                     </span>
                   </div>
                 </div>
@@ -185,14 +201,14 @@ export const WorkspaceSelectionPage: React.FC = () => {
                   </h3>
                   <div className="flex items-center gap-1.5 text-xs text-[#78847C] dark:text-[#B1BDB4] mt-1">
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{ws.address || 'Address unassigned'}</span>
+                    <span className="truncate">{ws.address || 'Address not provided by workspace'}</span>
                   </div>
                 </div>
 
                 <div className="pt-3 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center justify-between text-xs text-[#78847C] dark:text-[#B1BDB4]">
                   <div className="flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5" />
-                    <span>{ws.membersCount} Members</span>
+                    {typeof ws.membersCount === 'number' && <span>{ws.membersCount} Members</span>}
                   </div>
                   {ws.unitsCount !== undefined && (
                     <div className="flex items-center gap-1.5">
@@ -200,7 +216,7 @@ export const WorkspaceSelectionPage: React.FC = () => {
                       <span>{ws.unitsCount} Units</span>
                     </div>
                   )}
-                  <span>Since {ws.activeSince}</span>
+                  {ws.activeSince && <span>Since {ws.activeSince}</span>}
                 </div>
               </div>
 
@@ -211,10 +227,7 @@ export const WorkspaceSelectionPage: React.FC = () => {
                     <Button
                       variant="secondary"
                       className="flex-1"
-                      onClick={() => {
-                        if (ws.type === 'LIVING') navigate('/living');
-                        else navigate('/buildings');
-                      }}
+                      onClick={() => void openWorkspace(ws)}
                       icon={<ArrowRight className="w-4 h-4" />}
                       iconPosition="right"
                     >
@@ -224,11 +237,9 @@ export const WorkspaceSelectionPage: React.FC = () => {
                     <Button
                       variant="outline"
                       className="flex-1"
-                      onClick={() => {
-                        switchWorkspace(ws.id);
-                        if (ws.type === 'LIVING') navigate('/living');
-                        else navigate('/buildings');
-                      }}
+                      disabled={Boolean(switchingWorkspaceId)}
+                      isLoading={switchingWorkspaceId === ws.id}
+                      onClick={() => void openWorkspace(ws)}
                     >
                       Switch
                     </Button>
@@ -244,8 +255,7 @@ export const WorkspaceSelectionPage: React.FC = () => {
                     <Eye className="w-4 h-4" />
                   </Button>
 
-                  {userCanManage && (
-                    <>
+                  {userCanEdit && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -255,6 +265,8 @@ export const WorkspaceSelectionPage: React.FC = () => {
                       >
                         <Edit2 className="w-4 h-4" />
                       </Button>
+                  )}
+                  {userCanArchive && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -267,7 +279,6 @@ export const WorkspaceSelectionPage: React.FC = () => {
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
-                    </>
                   )}
                 </div>
               </div>
@@ -298,26 +309,25 @@ export const WorkspaceSelectionPage: React.FC = () => {
             onChange={(e) => {
               const newType = e.target.value as WorkspaceType;
               setType(newType);
-              setAvatar(newType === 'LIVING' ? '🏡' : '🏢');
             }}
           >
             <option value="LIVING">Nestora Living (Co-Living / Household)</option>
             <option value="BUILDING">Nestora Buildings (Multi-Family / Condominium)</option>
           </Select>
 
-          <Input
+          {type === 'BUILDING' && <Input
             label="Physical Street Address"
             placeholder="e.g. 520 Franklin St"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             required
-          />
+          />}
 
           {type === 'BUILDING' && (
             <div className="grid grid-cols-2 gap-3">
               <Input
                 label="City"
-                placeholder="Tunis"
+                placeholder="City"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
               />
@@ -327,17 +337,12 @@ export const WorkspaceSelectionPage: React.FC = () => {
                 min="1"
                 max="50"
                 value={numberOfFloors}
-                onChange={(e) => setNumberOfFloors(Number(e.target.value) || 1)}
+                onChange={(e) => setNumberOfFloors(e.target.value)}
+                required
               />
             </div>
           )}
 
-          <Input
-            label="Workspace Emoji / Avatar"
-            placeholder="🏡 or 🏢"
-            value={avatar}
-            onChange={(e) => setAvatar(e.target.value)}
-          />
 
           <div className="flex justify-end gap-3 pt-4">
             <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>

@@ -44,73 +44,8 @@ export const intelligenceService = {
   },
 
   async executeApprovedAction(action: ProposedAction, activeWorkspaceId: string): Promise<{ success: boolean; result?: any; error?: string }> {
-    if (action.status !== 'APPROVED') {
-      return { success: false, error: 'Only APPROVED actions can be executed.' };
-    }
-
-    try {
-      const payload = action.payloadPreview || {};
-
-      switch (action.category) {
-        case 'Expense Split': {
-          if (!payload.amount || !payload.title) {
-            throw new Error('Expense action payload missing required title or amount.');
-          }
-          const exp = await livingService.createExpense(activeWorkspaceId, {
-            title: payload.title,
-            amount: Number(payload.amount),
-            category: payload.category || 'HOUSEHOLD',
-            splitMethod: payload.splitMethod || 'EQUAL',
-            participants: payload.participants || [],
-            description: payload.description,
-          });
-          return { success: true, result: exp };
-        }
-
-        case 'Chore Reassignment': {
-          if (!payload.title) {
-            throw new Error('Chore action payload missing required title.');
-          }
-          const task = await livingService.createTask(activeWorkspaceId, {
-            title: payload.title,
-            priority: payload.priority || 'MEDIUM',
-            description: payload.description,
-            dueDate: payload.dueDate,
-            assigneeIds: payload.assigneeIds || [],
-          });
-          return { success: true, result: task };
-        }
-
-        case 'Meeting Notice': {
-          if (!payload.title || !payload.content) {
-            throw new Error('Meeting notice payload missing title or content.');
-          }
-          const anc = await buildingsService.addAnnouncement(activeWorkspaceId, {
-            title: payload.title,
-            content: payload.content,
-          });
-          return { success: true, result: anc };
-        }
-
-        case 'Maintenance Escalation': {
-          if (!payload.title || !payload.description) {
-            throw new Error('Maintenance escalation payload missing title or description.');
-          }
-          const tkt = await buildingsService.createTicket(activeWorkspaceId, {
-            title: payload.title,
-            description: payload.description,
-            priority: payload.priority || 'HIGH',
-            category: payload.category || 'GENERAL',
-          });
-          return { success: true, result: tkt };
-        }
-
-        default:
-          throw new Error(`No backend operation mapped for AI action category "${action.category}".`);
-      }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Execution failed';
-      return { success: false, error: message };
-    }
+    void action;
+    void activeWorkspaceId;
+    return { success: false, error: 'Intelligence action persistence and execution are not supported by a verified backend contract.' };
   },
 };

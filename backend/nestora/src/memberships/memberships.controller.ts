@@ -44,6 +44,21 @@ export class MembershipsController {
     return { members };
   }
 
+  @Get(':id')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('members:view')
+  @ApiOperation({ summary: 'Get one member and their effective workspace permissions' })
+  @ApiParam({ name: 'workspaceId', description: 'Workspace ID' })
+  @ApiParam({ name: 'id', description: 'Membership ID' })
+  @ApiOkResponse({ description: 'Workspace membership retrieved' })
+  async findOne(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+  ) {
+    const member = await this.membershipsService.findOne(workspaceId, id);
+    return { member };
+  }
+
   @Patch(':id')
   @UseGuards(PermissionsGuard)
   @RequirePermissions('members:update_status')

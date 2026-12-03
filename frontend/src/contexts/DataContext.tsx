@@ -1,5 +1,16 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  useLayoutEffect,
+} from 'react';
+
 import { useAuth } from './AuthContext';
+
 import {
   User,
   Workspace,
@@ -29,104 +40,119 @@ import {
   AuditLogEntry,
   SystemNotification,
   UserRole,
+  WorkspaceType,
   BuildingExpense,
   BuildingPayment,
   Intervention,
+  GuestEntry,
+  FacilityReservation,
 } from '../types';
-import {
-  CURRENT_USER,
-  INITIAL_WORKSPACES,
-  INITIAL_MEMBERS,
-  INITIAL_EXPENSES,
-  INITIAL_SETTLEMENTS,
-  INITIAL_TASKS,
-  INITIAL_SHOPPING,
-  INITIAL_BILLS,
-  INITIAL_LIVING_RULES,
-  INITIAL_LIVING_MAINTENANCE,
-  INITIAL_ONBOARDING_ITEMS,
-  INITIAL_FACILITIES,
-  INITIAL_BUILDINGS,
-  INITIAL_UNITS,
-  INITIAL_COMMON_CONTRIBUTIONS,
-  INITIAL_BUILDING_TICKETS,
-  INITIAL_PROVIDERS,
-  INITIAL_DOCUMENTS,
-  INITIAL_ANNOUNCEMENTS,
-  INITIAL_MEETINGS,
-  INITIAL_CALENDAR_EVENTS,
-  INITIAL_PROPOSED_ACTIONS,
-  INITIAL_COPILOT_MESSAGES,
-  INITIAL_PLATFORM_TENANTS,
-  INITIAL_PLATFORM_USERS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_NOTIFICATIONS,
-} from '../data/mockData';
+
 import { storage } from '../services/storage';
 import { apiClient } from '../services/apiClient';
 import { workspaceService } from '../services/workspaceService';
+import type { CreateWorkspaceDTO } from '../services/workspaceService';
 import { livingService } from '../services/livingService';
 import { buildingsService } from '../services/buildingsService';
 import { adminService } from '../services/adminService';
 import { intelligenceService } from '../services/intelligenceService';
+import { RequestSequence } from '../services/requestSequence';
+import { loadScopedResource, resolveWorkspaceSelection } from '../services/workspaceDataLoading';
+import { createAndActivateWorkspace } from '../services/workspaceCreationFlow';
+import { canViewInterventions } from '../services/workspaceNavigation';
+import type { WorkspaceResourceState } from '../services/workspaceDataLoading';
+export type { WorkspaceResourceState } from '../services/workspaceDataLoading';
+
+// ======================================================
+// CONTEXT TYPES
+// ======================================================
 
 interface DataContextType {
-  currentUser: User;
-  updateCurrentUser: (updates: Partial<User>) => void;
+  currentUser: User | null;
+  activeWorkspaceId: string | null;
+  updateCurrentUser: (updates: Partial<User>) => Promise<void>;
 
   workspaces: Workspace[];
-  activeWorkspace: Workspace;
-  switchWorkspace: (workspaceId: string) => void;
-  createWorkspace: (ws: Omit<Workspace, 'id' | 'membersCount' | 'activeSince'>) => void;
+  activeWorkspace: Workspace | null;
+  switchWorkspace: (workspaceId: string) => Promise<void>;
+  createWorkspace: (ws: CreateWorkspaceDTO) => Promise<Workspace>;
   updateWorkspace: (id: string, updates: Partial<Workspace>) => Promise<void>;
   deleteWorkspace: (id: string) => Promise<void>;
   transferOwnership: (workspaceId: string, newOwnerId: string) => Promise<void>;
   refreshWorkspaces: () => Promise<Workspace[]>;
+  isWorkspaceListLoading: boolean;
+  isWorkspaceDataLoading: boolean;
+  workspaceDataErrors: string[];
+  workspaceResourceStates: Record<string, WorkspaceResourceState>;
 
   members: WorkspaceMember[];
-  inviteMember: (member: Omit<WorkspaceMember, 'id' | 'joinedDate' | 'status'>) => void;
-  updateMemberRole: (memberId: string, role: UserRole) => void;
+  inviteMember: (invitation: { email: string; role?: string }) => Promise<{ token: string; email: string }>;
+  updateMemberRole: (memberId: string, roleId: string) => Promise<void>;
+  updateMemberStatus: (memberId: string, status: 'ACTIVE' | 'SUSPENDED') => Promise<void>;
   removeMember: (memberId: string) => Promise<void>;
+  refreshWorkspaceMembers: () => Promise<WorkspaceMember[]>;
 
   // Living
   expenses: Expense[];
-  addExpense: (expense: Omit<Expense, 'id'>) => void;
+  addExpense: (expense: Omit<Expense, 'id'>) => Promise<void>;
   updateExpense: (id: string, updates: Partial<Expense>) => Promise<void>;
-  deleteExpense: (id: string) => void;
+  deleteExpense: (id: string) => Promise<void>;
 
   settlements: InternalSettlement[];
-  recordSettlement: (settlement: Omit<InternalSettlement, 'id' | 'date'>) => void;
-  confirmSettlement: (id: string) => void;
+  recordSettlement: (
+    settlement: Omit<InternalSettlement, 'id' | 'date'>
+  ) => Promise<void>;
+  confirmSettlement: (id: string) => Promise<void>;
 
   tasks: ChoreTask[];
-  addTask: (task: Omit<ChoreTask, 'id'>) => void;
+  addTask: (task: Omit<ChoreTask, 'id'>) => Promise<void>;
   updateTask: (id: string, updates: Partial<ChoreTask>) => Promise<void>;
-  updateTaskStatus: (id: string, status: ChoreTask['status']) => void;
-  deleteTask: (id: string) => void;
+  updateTaskStatus: (
+    id: string,
+    status: ChoreTask['status']
+  ) => Promise<void>;
+  deleteTask: (id: string) => Promise<void>;
 
   shoppingList: ShoppingItem[];
-  addShoppingItem: (item: Omit<ShoppingItem, 'id' | 'addedById' | 'addedByName' | 'purchased'>) => void;
-  toggleShoppingItem: (id: string) => void;
-  deleteShoppingItem: (id: string) => void;
+  addShoppingItem: (
+    item: Omit<
+      ShoppingItem,
+      'id' | 'addedById' | 'addedByName' | 'purchased'
+    >
+  ) => Promise<void>;
+  toggleShoppingItem: (id: string) => Promise<void>;
+  deleteShoppingItem: (id: string) => Promise<void>;
 
   bills: BillReminder[];
-  addBill: (bill: Omit<BillReminder, 'id'>) => void;
+  addBill: (bill: Omit<BillReminder, 'id'>) => Promise<void>;
   updateBill: (id: string, updates: Partial<BillReminder>) => Promise<void>;
-  markBillPaid: (id: string) => void;
-  deleteBill: (id: string) => void;
+  markBillPaid: (id: string) => Promise<void>;
+  deleteBill: (id: string) => Promise<void>;
 
   livingRules: LivingRule[];
-  addLivingRule: (rule: Omit<LivingRule, 'id' | 'updatedDate' | 'agreedByCount'>) => Promise<void>;
+  addLivingRule: (
+    rule: Omit<LivingRule, 'id' | 'updatedDate' | 'agreedByCount'>
+  ) => Promise<void>;
   agreeToRule: (ruleId: string) => Promise<void>;
   deleteLivingRule?: (ruleId: string) => Promise<void>;
 
   livingMaintenance: LivingMaintenanceRequest[];
-  submitLivingMaintenance: (req: Omit<LivingMaintenanceRequest, 'id' | 'dateSubmitted' | 'status'>) => Promise<void>;
-  updateLivingMaintenanceStatus?: (id: string, status: string) => Promise<void>;
+  submitLivingMaintenance: (
+    req: Omit<
+      LivingMaintenanceRequest,
+      'id' | 'dateSubmitted' | 'status'
+    >
+  ) => Promise<void>;
+  updateLivingMaintenanceStatus?: (
+    id: string,
+    status: string
+  ) => Promise<void>;
   deleteLivingMaintenance?: (id: string) => Promise<void>;
 
   onboardingItems: RoommateOnboardingItem[];
-  addOnboardingItem: (item: Omit<RoommateOnboardingItem, 'id' | 'checklistStatus'>) => Promise<void>;
+  addOnboardingItem: (
+    item: Omit<RoommateOnboardingItem, 'id' | 'checklistStatus'>
+  ) => Promise<void>;
   toggleOnboardingStatus: (id: string) => Promise<void>;
   deleteOnboardingItem?: (id: string) => Promise<void>;
 
@@ -138,1781 +164,2627 @@ interface DataContextType {
   facilities: SharedFacility[];
   reservations: FacilityReservation[];
   addFacility?: (fac: any) => Promise<void>;
-  updateFacility?: (id: string, updates: Partial<SharedFacility>) => Promise<void>;
+  updateFacility?: (
+    id: string,
+    updates: Partial<SharedFacility>
+  ) => Promise<void>;
   deleteFacility?: (id: string) => Promise<void>;
-  recordInspection?: (facilityId: string, data: { status: string; notes?: string }) => Promise<void>;
-  reportFacilityIssue?: (facilityId: string, data: { title: string; description: string }) => Promise<void>;
-  createReservation?: (facilityId: string, data: { title: string; startTime: string; endTime: string; notes?: string }) => Promise<void>;
-  cancelReservation?: (facilityId: string, reservationId: string) => Promise<void>;
-  addCalendarEvent?: (data: { title: string; startDate: string; endDate: string; description?: string; location?: string }) => Promise<void>;
+  recordInspection?: (
+    facilityId: string,
+    data: { status: string; notes?: string }
+  ) => Promise<void>;
+  reportFacilityIssue?: (
+    facilityId: string,
+    data: { title: string; description: string }
+  ) => Promise<void>;
+  createReservation?: (
+    facilityId: string,
+    data: {
+      title: string;
+      startTime: string;
+      endTime: string;
+      notes?: string;
+    }
+  ) => Promise<void>;
+  cancelReservation?: (
+    facilityId: string,
+    reservationId: string
+  ) => Promise<void>;
+  addCalendarEvent?: (data: {
+    title: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+    location?: string;
+  }) => Promise<void>;
   deleteCalendarEvent?: (id: string) => Promise<void>;
 
   // Buildings
   buildings: Building[];
   units: Unit[];
-  addUnit: (unit: Omit<Unit, 'id'>) => void;
+  addUnit: (unit: Omit<Unit, 'id'>) => Promise<void>;
   updateUnit: (unitId: string, updates: Partial<Unit>) => Promise<void>;
   deleteUnit: (unitId: string) => Promise<void>;
-  assignOwnership: (unitId: string, data: { ownerId: string; ownershipShare: number; startDate?: string }) => Promise<void>;
-  assignResidency: (unitId: string, data: { residentId: string; startDate?: string; isPrimary?: boolean }) => Promise<void>;
+  assignOwnership: (
+    unitId: string,
+    data: {
+      ownerId: string;
+      ownershipShare: number;
+      startDate?: string;
+    }
+  ) => Promise<void>;
+  assignResidency: (
+    unitId: string,
+    data: {
+      residentId: string;
+      startDate?: string;
+      isPrimary?: boolean;
+    }
+  ) => Promise<void>;
 
   buildingExpenses: BuildingExpense[];
-  addBuildingExpense: (expense: Omit<BuildingExpense, 'id' | 'createdAt'> & { allocationMethod?: 'AREA_PRORATA' | 'EQUAL'; dueDate?: string }) => Promise<void>;
-  updateBuildingExpense: (id: string, updates: Partial<BuildingExpense>) => Promise<void>;
+  addBuildingExpense: (
+    expense: Omit<BuildingExpense, 'id' | 'createdAt'> & {
+      allocationMethod?: 'AREA_PRORATA' | 'EQUAL';
+      dueDate?: string;
+    }
+  ) => Promise<void>;
+  updateBuildingExpense: (
+    id: string,
+    updates: Partial<BuildingExpense>
+  ) => Promise<void>;
   deleteBuildingExpense: (id: string) => Promise<void>;
 
   contributions: CommonContribution[];
-  recordContributionPaid: (id: string) => void;
+  recordContributionPaid: (id: string) => Promise<void>;
 
   payments: BuildingPayment[];
-  recordPayment: (contributionId: string, paymentData: { amount: number; paymentMethod: string; paidDate?: string; referenceNumber?: string; notes?: string }) => Promise<void>;
+  recordPayment: (
+    contributionId: string,
+    paymentData: {
+      amount: number;
+      paymentMethod: string;
+      paidDate?: string;
+      referenceNumber?: string;
+      notes?: string;
+    }
+  ) => Promise<void>;
 
   tickets: BuildingMaintenanceTicket[];
-  addTicket: (tkt: Omit<BuildingMaintenanceTicket, 'id' | 'ticketNumber' | 'createdAt'>) => void;
-  updateTicketStatus: (id: string, status: BuildingMaintenanceTicket['status']) => void;
-  reviewMaintenanceRequest: (id: string, decision: 'APPROVED' | 'REJECTED', notes?: string) => Promise<void>;
+  addTicket: (
+    tkt: Omit<
+      BuildingMaintenanceTicket,
+      'id' | 'ticketNumber' | 'createdAt'
+    > & { category: string; apartmentId?: string }
+  ) => Promise<void>;
+  updateTicketStatus: (
+    id: string,
+    status: BuildingMaintenanceTicket['status']
+  ) => Promise<void>;
+  reviewMaintenanceRequest: (
+    id: string,
+    decision: 'APPROVED' | 'REJECTED',
+    notes?: string
+  ) => Promise<void>;
 
   providers: ServiceProvider[];
-  createServiceProvider: (provider: { name: string; contactPerson: string; phone: string; email: string; category?: string; hourlyRate?: number }) => Promise<void>;
-  updateServiceProvider: (id: string, updates: Partial<{ name: string; contactPerson: string; phone: string; email: string; category?: string; hourlyRate?: number }>) => Promise<void>;
+  createServiceProvider: (provider: {
+    name: string;
+    contactPerson: string;
+    phone: string;
+    email: string;
+    category?: string;
+    hourlyRate?: number;
+  }) => Promise<void>;
+  updateServiceProvider: (
+    id: string,
+    updates: Partial<{
+      name: string;
+      contactPerson: string;
+      phone: string;
+      email: string;
+      category?: string;
+      hourlyRate?: number;
+    }>
+  ) => Promise<void>;
   deleteServiceProvider: (id: string) => Promise<void>;
+
   interventions: Intervention[];
-  createIntervention: (data: { maintenanceRequestId: string; serviceProviderId: string; instructions: string; plannedDate?: string }) => Promise<void>;
-  updateIntervention: (id: string, updates: Partial<Intervention>) => Promise<void>;
+  createIntervention: (data: {
+    maintenanceRequestId: string;
+    serviceProviderId: string;
+    instructions: string;
+    plannedDate?: string;
+  }) => Promise<void>;
+  updateIntervention: (
+    id: string,
+    updates: Partial<Intervention>
+  ) => Promise<void>;
 
   documents: BuildingDocument[];
-  uploadDocument: (doc: Omit<BuildingDocument, 'id' | 'uploadDate'> & { _file?: File }) => Promise<void>;
+  uploadDocument: (
+    doc: Omit<BuildingDocument, 'id' | 'uploadDate'> & {
+      _file?: File;
+    }
+  ) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
 
   announcements: Announcement[];
-  addAnnouncement: (anc: Omit<Announcement, 'id' | 'date' | 'acknowledgedCount'>) => void;
-  updateAnnouncement: (id: string, updates: Partial<Announcement>) => Promise<void>;
+  addAnnouncement: (
+    anc: Omit<Announcement, 'id' | 'date' | 'acknowledgedCount'>
+  ) => Promise<void>;
+  updateAnnouncement: (
+    id: string,
+    updates: Partial<Announcement>
+  ) => Promise<void>;
   deleteAnnouncement: (id: string) => Promise<void>;
-  acknowledgeAnnouncement: (id: string) => void;
+  acknowledgeAnnouncement: (id: string) => Promise<void>;
 
   meetings: AssemblyMeeting[];
-  castVote: (meetingId: string, agendaItemId: string, vote: 'FOR' | 'AGAINST' | 'ABSTAIN') => void;
+  castVote: (
+    meetingId: string,
+    agendaItemId: string,
+    vote: 'FOR' | 'AGAINST' | 'ABSTAIN'
+  ) => Promise<void>;
 
   calendarEvents: MasterCalendarEvent[];
-  updateCalendarEvent?: (id: string, updates: any) => Promise<void>;
+  updateCalendarEvent?: (
+    id: string,
+    updates: any
+  ) => Promise<void>;
   refreshBuildingData: () => Promise<void>;
 
   // Intelligence
   proposedActions: ProposedAction[];
-  approveAction: (actionId: string) => void;
-  executeAction: (actionId: string) => void;
-  rejectAction: (actionId: string, reason?: string) => void;
-  failAction: (actionId: string, reason?: string) => void;
+  approveAction: (actionId: string) => Promise<void>;
+  executeAction: (actionId: string) => Promise<void>;
+  rejectAction: (actionId: string, reason?: string) => Promise<void>;
+  failAction: (actionId: string, reason?: string) => Promise<void>;
+
   copilotMessages: CopilotMessage[];
-  sendCopilotMessage: (text: string) => void;
+  sendCopilotMessage: (text: string) => Promise<void>;
 
   // Admin & System
   tenants: PlatformTenant[];
-  addTenant: (tenant: Omit<PlatformTenant, 'id' | 'createdDate'>) => void;
+  adminWorkspaces: Array<{ id: string; name: string; type: 'BUILDING' | 'HOUSEHOLD' | 'LIVING'; status?: string; membersCount?: number; createdAt?: string }>;
+  addTenant: (
+    tenant: Omit<PlatformTenant, 'id' | 'createdDate'>
+  ) => Promise<void>;
   platformUsers: PlatformUser[];
-  addPlatformUser: (user: Omit<PlatformUser, 'id'>) => { success: boolean; error?: string };
+  addPlatformUser: (
+    user: Omit<PlatformUser, 'id'>
+  ) => Promise<{ success: boolean; error?: string }>;
+
   auditLogs: AuditLogEntry[];
   notifications: SystemNotification[];
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
-  addAuditLog: (action: string, category: AuditLogEntry['category'], details: string) => void;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  addAuditLog: (
+    action: string,
+    category: AuditLogEntry['category'],
+    details: string
+  ) => void;
 
-  // Global Reset
-  resetDemoData: () => void;
 }
+
+
+// ======================================================
+// CONTEXT
+// ======================================================
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
-export function DataProvider({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuth();
+// ======================================================
+// PROVIDER
+// ======================================================
 
-  const [currentUser, setCurrentUser] = useState<User>(() =>
-    storage.get('current_user', CURRENT_USER)
-  );
-  const [workspaces, setWorkspaces] = useState<Workspace[]>(() =>
-    storage.get('workspaces', INITIAL_WORKSPACES)
-  );
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() =>
-    storage.get('active_workspace_id', 'ws_oakwood')
-  );
+export function DataProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { isAuthenticated, isInitializing, currentUser: authUser } = useAuth();
 
-  const [members, setMembers] = useState<WorkspaceMember[]>(() =>
-    storage.get('members', INITIAL_MEMBERS)
-  );
-  const [expenses, setExpenses] = useState<Expense[]>(() =>
-    storage.get('expenses', INITIAL_EXPENSES)
-  );
-  const [settlements, setSettlements] = useState<InternalSettlement[]>(() =>
-    storage.get('settlements', INITIAL_SETTLEMENTS)
-  );
-  const [tasks, setTasks] = useState<ChoreTask[]>(() =>
-    storage.get('tasks', INITIAL_TASKS)
-  );
-  const [shoppingList, setShoppingList] = useState<ShoppingItem[]>(() =>
-    storage.get('shopping_list', INITIAL_SHOPPING)
-  );
-  const [bills, setBills] = useState<BillReminder[]>(() =>
-    storage.get('bills', INITIAL_BILLS)
-  );
-  const [livingRules, setLivingRules] = useState<LivingRule[]>(() =>
-    storage.get('living_rules', INITIAL_LIVING_RULES)
-  );
-  const [livingMaintenance, setLivingMaintenance] = useState<LivingMaintenanceRequest[]>(() =>
-    storage.get('living_maintenance', INITIAL_LIVING_MAINTENANCE)
-  );
-  const [onboardingItems, setOnboardingItems] = useState<RoommateOnboardingItem[]>(() =>
-    storage.get('onboarding_items', INITIAL_ONBOARDING_ITEMS)
-  );
+  // --------------------------------------------------
+  // AUTHENTICATION & WORKSPACES
+  // --------------------------------------------------
+
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const activeWorkspaceIdRef = useRef('');
+  const activeWorkspaceTypeRef = useRef<WorkspaceType | null>(null);
+  const workspacesRef = useRef<Workspace[]>([]);
+  const workspaceRefreshRequest = useRef(new RequestSequence());
+  const workspaceSwitchRequest = useRef(new RequestSequence());
+  const workspaceOperationRequest = useRef(new RequestSequence());
+  const workspaceResourceRequest = useRef(new RequestSequence());
+  const workspaceSwitchPending = useRef(false);
+  const notificationRequest = useRef(new RequestSequence());
+  const adminDataRequest = useRef(new RequestSequence());
+  const sessionGeneration = useRef(new RequestSequence());
+  const sessionIdentity = useRef<{ authenticated: boolean; userId: string | null }>({ authenticated: false, userId: null });
+  const lastAuthUserId = useRef<string | null>(null);
+
+  const activeWorkspace =
+    workspaces.find((workspace) => workspace.id === activeWorkspaceId) ??
+    null;
+  const hasInterventionReadAccess = canViewInterventions(activeWorkspace, currentUser?.isPlatformAdmin === true);
+
+  // --------------------------------------------------
+  // LIVING STATES
+  // --------------------------------------------------
+
+  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [settlements, setSettlements] = useState<InternalSettlement[]>([]);
+  const [tasks, setTasks] = useState<ChoreTask[]>([]);
+  const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
+  const [bills, setBills] = useState<BillReminder[]>([]);
+  const [livingRules, setLivingRules] = useState<LivingRule[]>([]);
+  const [livingMaintenance, setLivingMaintenance] =
+    useState<LivingMaintenanceRequest[]>([]);
+  const [onboardingItems, setOnboardingItems] =
+    useState<RoommateOnboardingItem[]>([]);
+
   const [guests, setGuests] = useState<GuestEntry[]>([]);
-  const [facilities, setFacilities] = useState<SharedFacility[]>(INITIAL_FACILITIES);
+  const [facilities, setFacilities] = useState<SharedFacility[]>([]);
   const [reservations, setReservations] = useState<FacilityReservation[]>([]);
 
-  const [buildings, setBuildings] = useState<Building[]>(INITIAL_BUILDINGS);
-  const [units, setUnits] = useState<Unit[]>(() =>
-    storage.get('units', INITIAL_UNITS)
-  );
-  const [contributions, setContributions] = useState<CommonContribution[]>(() =>
-    storage.get('contributions', INITIAL_COMMON_CONTRIBUTIONS)
-  );
-  const [tickets, setTickets] = useState<BuildingMaintenanceTicket[]>(() =>
-    storage.get('tickets', INITIAL_BUILDING_TICKETS)
-  );
-  const [providers, setProviders] = useState<ServiceProvider[]>(INITIAL_PROVIDERS);
-  const [buildingExpenses, setBuildingExpenses] = useState<BuildingExpense[]>([]);
+  // --------------------------------------------------
+  // BUILDING STATES
+  // --------------------------------------------------
+
+  const [buildings, setBuildings] = useState<Building[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
+  const [contributions, setContributions] =
+    useState<CommonContribution[]>([]);
+  const [tickets, setTickets] = useState<BuildingMaintenanceTicket[]>([]);
+  const [providers, setProviders] = useState<ServiceProvider[]>([]);
+  const [buildingExpenses, setBuildingExpenses] =
+    useState<BuildingExpense[]>([]);
   const [payments, setPayments] = useState<BuildingPayment[]>([]);
   const [interventions, setInterventions] = useState<Intervention[]>([]);
-  const [documents, setDocuments] = useState<BuildingDocument[]>(() =>
-    storage.get('documents', INITIAL_DOCUMENTS)
-  );
-  const [announcements, setAnnouncements] = useState<Announcement[]>(() =>
-    storage.get('announcements', INITIAL_ANNOUNCEMENTS)
-  );
-  const [meetings, setMeetings] = useState<AssemblyMeeting[]>(() =>
-    storage.get('meetings', INITIAL_MEETINGS)
-  );
-  const [calendarEvents, setCalendarEvents] = useState<MasterCalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
+  const [documents, setDocuments] = useState<BuildingDocument[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [meetings, setMeetings] = useState<AssemblyMeeting[]>([]);
+  const [calendarEvents, setCalendarEvents] =
+    useState<MasterCalendarEvent[]>([]);
 
-  const [proposedActions, setProposedActions] = useState<ProposedAction[]>(() =>
-    storage.get('proposed_actions', INITIAL_PROPOSED_ACTIONS)
-  );
-  const [copilotMessages, setCopilotMessages] = useState<CopilotMessage[]>(() =>
-    storage.get('copilot_messages', INITIAL_COPILOT_MESSAGES)
-  );
+  // --------------------------------------------------
+  // INTELLIGENCE STATES
+  // --------------------------------------------------
 
-  const [tenants, setTenants] = useState<PlatformTenant[]>(() =>
-    storage.get('tenants', INITIAL_PLATFORM_TENANTS)
-  );
-  const [platformUsers, setPlatformUsers] = useState<PlatformUser[]>(() =>
-    storage.get('platform_users', INITIAL_PLATFORM_USERS)
-  );
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    storage.get('audit_logs', INITIAL_AUDIT_LOGS)
-  );
-  const [notifications, setNotifications] = useState<SystemNotification[]>(() =>
-    storage.get('notifications', INITIAL_NOTIFICATIONS)
-  );
+  const [proposedActions, setProposedActions] =
+    useState<ProposedAction[]>([]);
+  const [copilotMessages, setCopilotMessages] =
+    useState<CopilotMessage[]>([]);
 
-  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
+  // --------------------------------------------------
+  // ADMIN & SYSTEM STATES
+  // --------------------------------------------------
 
-  // ----------------- AUDIT LOG HELPER -----------------
-  const addAuditLog = useCallback((action: string, category: AuditLogEntry['category'], details: string) => {
-    const newEntry: AuditLogEntry = {
-      id: `aud_${Date.now()}`,
-      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-      actorName: currentUser.name,
-      actorEmail: currentUser.email,
-      actorRole: currentUser.role,
-      action,
-      category,
-      details,
-      ipAddress: '127.0.0.1',
-      status: 'SUCCESS',
-    };
-    setAuditLogs((prev) => [newEntry, ...prev]);
-  }, [currentUser]);
+  const [tenants, setTenants] = useState<PlatformTenant[]>([]);
+  const [adminWorkspaces, setAdminWorkspaces] = useState<Array<{ id: string; name: string; type: 'BUILDING' | 'HOUSEHOLD' | 'LIVING'; status?: string; membersCount?: number; createdAt?: string }>>([]);
+  const [platformUsers, setPlatformUsers] = useState<PlatformUser[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [notifications, setNotifications] =
+    useState<SystemNotification[]>([]);
+  const [isWorkspaceDataLoading, setIsWorkspaceDataLoading] = useState(false);
+  const [isWorkspaceListLoading, setIsWorkspaceListLoading] = useState(false);
+  const [workspaceDataErrors, setWorkspaceDataErrors] = useState<string[]>([]);
+  const [workspaceResourceStates, setWorkspaceResourceStates] = useState<Record<string, WorkspaceResourceState>>({});
 
-  // ----------------- REFRESH WORKSPACES & USER FROM BACKEND -----------------
-  const refreshWorkspaces = useCallback(async (): Promise<Workspace[]> => {
-    try {
-      // Fetch current user from /api/users/me
-      const userRes = await apiClient.get<{ user?: any; profile?: any }>('/users/me').catch(() => null);
-      const u = userRes?.user || userRes?.profile;
-      if (u) {
-        setCurrentUser((prev) => ({
-          ...prev,
-          id: u.id,
-          name: u.fullName || u.email,
-          email: u.email,
-          phone: u.phone,
-          avatarUrl: u.avatar || prev.avatarUrl,
-          role: (u.platformAdmin ? 'PLATFORM_ADMIN' : prev.role) as UserRole,
-        }));
-      }
-
-      // Fetch user workspaces from /api/workspaces
-      const wsList = await workspaceService.getWorkspaces().catch(() => null);
-      if (wsList && wsList.length > 0) {
-        setWorkspaces(wsList);
-        storage.set('workspaces', wsList);
-        setActiveWorkspaceId((prevId) => {
-          const valid = wsList.some((w) => w.id === prevId);
-          const nextId = valid ? prevId : wsList[0].id;
-          storage.set('active_workspace_id', nextId);
-          apiClient.setActiveWorkspaceId(nextId);
-
-          // Sync currentUser.role from the actual backend membership role
-          const activeWs = wsList.find((w) => w.id === nextId) || wsList[0];
-          if (activeWs?.role) {
-            setCurrentUser((prev) => ({
-              ...prev,
-              role: activeWs.role,
-              currentWorkspaceId: nextId,
-            }));
-          }
-
-          return nextId;
-        });
-        return wsList;
-      } else if (wsList && wsList.length === 0) {
-        setWorkspaces([]);
-        storage.set('workspaces', []);
-        setActiveWorkspaceId('');
-        apiClient.setActiveWorkspaceId(null);
-        return [];
-      }
-      return [];
-    } catch (err) {
-      console.warn('[DataContext] Backend initialization warning:', err);
-      return [];
-    }
+  const commitWorkspaceList = useCallback((next: Workspace[]) => {
+    workspacesRef.current = next;
+    setWorkspaces(next);
   }, []);
 
-  useEffect(() => {
-    let isMounted = true;
-    if (isAuthenticated) {
-      refreshWorkspaces().then((list) => {
-        if (!isMounted) return;
-        if (list && list.length > 0) {
-          const savedActive = storage.get<string | null>('active_workspace_id', null);
-          const valid = list.some((w) => w.id === savedActive);
-          const chosenId = valid && savedActive ? savedActive : list[0].id;
-          setActiveWorkspaceId(chosenId);
-          apiClient.setActiveWorkspaceId(chosenId);
-        }
-      });
-    } else {
-      apiClient.setActiveWorkspaceId(null);
+  const commitActiveWorkspaceId = useCallback((id: string) => {
+    activeWorkspaceIdRef.current = id;
+    activeWorkspaceTypeRef.current = workspacesRef.current.find((workspace) => workspace.id === id)?.type ?? null;
+    setActiveWorkspaceId(id);
+    apiClient.setActiveWorkspaceId(id || null);
+  }, []);
+
+  useLayoutEffect(() => {
+    const nextIdentity = {
+      authenticated: isAuthenticated,
+      userId: isAuthenticated ? authUser?.id ?? null : null,
+    };
+    const previous = sessionIdentity.current;
+    if (previous.authenticated !== nextIdentity.authenticated || previous.userId !== nextIdentity.userId) {
+      sessionGeneration.current.next();
+      workspaceOperationRequest.current.invalidate();
+      workspaceRefreshRequest.current.invalidate();
+      workspaceSwitchRequest.current.invalidate();
+      workspaceResourceRequest.current.invalidate();
+      workspaceSwitchPending.current = false;
+      setIsWorkspaceListLoading(false);
+      notificationRequest.current.invalidate();
+      adminDataRequest.current.invalidate();
+      if (!nextIdentity.authenticated || (previous.userId && nextIdentity.userId !== previous.userId)) {
+        activeWorkspaceIdRef.current = '';
+        activeWorkspaceTypeRef.current = null;
+        workspacesRef.current = [];
+        apiClient.setActiveWorkspaceId(null);
+      }
     }
+    sessionIdentity.current = nextIdentity;
+  }, [isAuthenticated, authUser?.id]);
+
+  // --------------------------------------------------
+  // AUDIT LOG
+  // Backend is responsible for creating audit records.
+  // --------------------------------------------------
+
+  const addAuditLog = useCallback(
+    (
+      _action: string,
+      _category: AuditLogEntry['category'],
+      _details: string
+    ) => {
+      // Intentionally do not create local audit records.
+    },
+    []
+  );
+
+  // --------------------------------------------------
+  // CLEAR WORKSPACE DATA
+  // --------------------------------------------------
+
+  const clearWorkspaceData = useCallback(() => {
+    setWorkspaceDataErrors([]);
+    setWorkspaceResourceStates({});
+    setIsWorkspaceDataLoading(false);
+    setMembers([]);
+
+    setExpenses([]);
+    setSettlements([]);
+    setTasks([]);
+    setShoppingList([]);
+    setBills([]);
+    setLivingRules([]);
+    setLivingMaintenance([]);
+    setOnboardingItems([]);
+    setGuests([]);
+    setFacilities([]);
+    setReservations([]);
+
+    setBuildings([]);
+    setUnits([]);
+    setContributions([]);
+    setTickets([]);
+    setProviders([]);
+    setBuildingExpenses([]);
+    setPayments([]);
+    setInterventions([]);
+    setDocuments([]);
+    setAnnouncements([]);
+    setMeetings([]);
+    setCalendarEvents([]);
+
+    setProposedActions([]);
+    setCopilotMessages([]);
+  }, []);
+
+  const clearedSessionGeneration = useRef(sessionGeneration.current.current);
+  useLayoutEffect(() => {
+    const generation = sessionGeneration.current.current;
+    if (generation === clearedSessionGeneration.current) return;
+    clearedSessionGeneration.current = generation;
+    setCurrentUser(null);
+    commitWorkspaceList([]);
+    commitActiveWorkspaceId('');
+    setNotifications([]);
+    setTenants([]);
+    setAdminWorkspaces([]);
+    setPlatformUsers([]);
+    setAuditLogs([]);
+    clearWorkspaceData();
+    if (!isAuthenticated && !isInitializing) storage.set('active_workspace_id', '');
+  }, [isAuthenticated, isInitializing, authUser?.id, clearWorkspaceData, commitWorkspaceList, commitActiveWorkspaceId]);
+
+  // --------------------------------------------------
+  // REFRESH WORKSPACES
+  // --------------------------------------------------
+
+  const refreshWorkspaces = useCallback(async (): Promise<Workspace[]> => {
+    const requestId = workspaceRefreshRequest.current.next();
+    const operationId = workspaceOperationRequest.current.next();
+    workspaceSwitchRequest.current.invalidate();
+    workspaceResourceRequest.current.invalidate();
+    workspaceSwitchPending.current = false;
+    setIsWorkspaceDataLoading(false);
+    setIsWorkspaceListLoading(false);
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    const isLatest = () =>
+      workspaceRefreshRequest.current.isCurrent(requestId) &&
+      workspaceOperationRequest.current.isCurrent(operationId) &&
+      sessionGeneration.current.isCurrent(generation) &&
+      isAuthenticated &&
+      Boolean(userId) &&
+      sessionIdentity.current.authenticated &&
+      sessionIdentity.current.userId === userId;
+
+    if (!isAuthenticated) {
+      commitWorkspaceList([]);
+      commitActiveWorkspaceId('');
+      if (!isInitializing) storage.set('active_workspace_id', '');
+      return [];
+    }
+
+    setIsWorkspaceListLoading(true);
+    try {
+    setWorkspaceDataErrors((previous) => previous.filter((message) => message !== 'Workspace memberships or active access could not be loaded.'));
+    const workspaceList = await workspaceService.getWorkspaces();
+
+    if (!isLatest()) return workspacesRef.current;
+
+    const savedWorkspaceId = storage.get<string>(
+      'active_workspace_id',
+      ''
+    );
+    const selection = resolveWorkspaceSelection(workspaceList, savedWorkspaceId, activeWorkspaceIdRef.current);
+    const selectedWorkspace = selection.workspaceId
+      ? workspaceList.find((workspace) => workspace.id === selection.workspaceId) ?? null
+      : null;
+
+    if (selection.invalidPreferredId) {
+      commitWorkspaceList(workspaceList);
+      commitActiveWorkspaceId('');
+      storage.set('active_workspace_id', '');
+      clearWorkspaceData();
+      return workspaceList;
+    }
+
+    const nextWorkspaceId = selectedWorkspace?.id ?? '';
+
+    // Load the verified membership context (role/permissions) before making a
+    // workspace active. The cached selection is only a preference hint.
+    const selectedContext = selectedWorkspace
+      ? await workspaceService.selectWorkspace(selectedWorkspace.id)
+      : null;
+    if (!isLatest()) return workspacesRef.current;
+
+    if (selectedContext && selectedContext.id !== selectedWorkspace?.id) {
+      commitWorkspaceList(workspaceList);
+      commitActiveWorkspaceId('');
+      storage.set('active_workspace_id', '');
+      clearWorkspaceData();
+      throw new Error('Workspace selection returned a different workspace than requested.');
+    }
+
+    const authoritativeWorkspaces = selectedContext
+      ? workspaceList.map((workspace) => workspace.id === selectedContext.id
+          ? { ...workspace, ...selectedContext }
+          : workspace)
+      : workspaceList;
+
+    commitWorkspaceList(authoritativeWorkspaces);
+    commitActiveWorkspaceId(nextWorkspaceId);
+    storage.set('active_workspace_id', nextWorkspaceId);
+
+    return authoritativeWorkspaces;
+    } finally {
+      if (isLatest()) setIsWorkspaceListLoading(false);
+    }
+  }, [isAuthenticated, authUser?.id, commitWorkspaceList, commitActiveWorkspaceId, clearWorkspaceData]);
+
+  // --------------------------------------------------
+  // INITIALIZE AUTHENTICATED USER
+  // --------------------------------------------------
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      lastAuthUserId.current = null;
+      setCurrentUser(null);
+      commitWorkspaceList([]);
+      commitActiveWorkspaceId('');
+      setNotifications([]);
+      setTenants([]);
+      setAdminWorkspaces([]);
+      setPlatformUsers([]);
+      setAuditLogs([]);
+      clearWorkspaceData();
+
+      if (!isInitializing) storage.set('active_workspace_id', '');
+
+      return;
+    }
+
+    if (authUser) {
+      if (lastAuthUserId.current !== authUser.id) {
+        lastAuthUserId.current = authUser.id;
+        commitWorkspaceList([]);
+        commitActiveWorkspaceId('');
+        clearWorkspaceData();
+        setNotifications([]);
+        setTenants([]);
+        setAdminWorkspaces([]);
+        setPlatformUsers([]);
+        setAuditLogs([]);
+      }
+      // Global identity comes from /auth/me; role reflects the selected
+      // backend membership only and never drives platform-admin access.
+      setCurrentUser({
+        ...(authUser as User),
+        role: activeWorkspace?.role,
+        isPlatformAdmin: authUser.isPlatformAdmin === true,
+      });
+    }
+  }, [isAuthenticated, isInitializing, authUser, activeWorkspace?.role, clearWorkspaceData, commitWorkspaceList, commitActiveWorkspaceId]);
+
+  // Account-scoped in-app notifications load independently of workspace access.
+  useEffect(() => {
+    let cancelled = false;
+    const requestId = notificationRequest.current.next();
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    const isCurrent = () => !cancelled && notificationRequest.current.isCurrent(requestId) && sessionGeneration.current.isCurrent(generation) && sessionIdentity.current.authenticated && sessionIdentity.current.userId === userId;
+    if (!isAuthenticated) {
+      setNotifications([]);
+      return () => { cancelled = true; };
+    }
+    const loadNotifications = async () => {
+      try {
+        const response = await apiClient.get<{ items: Array<Record<string, unknown>>; total: number }>('/notifications');
+        if (!response || !Array.isArray(response.items) || typeof response.total !== 'number') {
+          throw new Error('The notifications response is invalid.');
+        }
+        const mapped = response.items.map((item) => {
+          const category = typeof item.type === 'string' ? item.type.toUpperCase() : '';
+          const timestamp = typeof item.createdAt === 'string' ? new Date(item.createdAt) : null;
+          if (
+            typeof item.id !== 'string' || typeof item.title !== 'string' ||
+            typeof item.message !== 'string' || typeof item.isRead !== 'boolean' ||
+            !timestamp || Number.isNaN(timestamp.getTime()) || !category
+          ) {
+            throw new Error('The notifications response contains an invalid notification record.');
+          }
+          return {
+            id: item.id,
+            title: item.title,
+            message: item.message,
+            category,
+            timestamp: timestamp.toISOString(),
+            read: item.isRead,
+            ...(typeof item.linkUrl === 'string' ? { linkUrl: item.linkUrl } : {}),
+          } satisfies SystemNotification;
+        });
+        if (isCurrent()) setNotifications(mapped);
+      } catch (error) {
+        if (isCurrent()) {
+          setNotifications([]);
+          setWorkspaceDataErrors((previous) => [...previous, 'Notifications could not be loaded.']);
+        }
+        console.error('[DataContext] Failed to load notifications:', error);
+      }
+    };
+    void loadNotifications();
     return () => {
-      isMounted = false;
+      cancelled = true;
+      if (notificationRequest.current.isCurrent(requestId)) notificationRequest.current.invalidate();
+    };
+  }, [isAuthenticated, authUser?.id]);
+
+  // Platform-admin data is account scoped and must work without a selected workspace.
+  useEffect(() => {
+    let cancelled = false;
+    const requestId = adminDataRequest.current.next();
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    const isCurrent = () => !cancelled && adminDataRequest.current.isCurrent(requestId) && sessionGeneration.current.isCurrent(generation) && sessionIdentity.current.authenticated && sessionIdentity.current.userId === userId;
+    if (!isAuthenticated || authUser?.isPlatformAdmin !== true) {
+      setTenants([]);
+      setAdminWorkspaces([]);
+      setPlatformUsers([]);
+      setAuditLogs([]);
+      return () => { cancelled = true; };
+    }
+    const loadAdminData = async () => {
+      const results = await Promise.allSettled([
+        adminService.getTenants(),
+        adminService.getUsers(),
+        adminService.getAuditLogs(),
+        adminService.getWorkspaces(),
+      ]);
+      const labels = ['Platform workspace data', 'Platform user data', 'Platform audit records', 'Platform workspaces'];
+      results.forEach((result, index) => {
+        if (!isCurrent()) return;
+        if (result.status === 'rejected') {
+          setWorkspaceDataErrors((previous) => [...previous, `${labels[index]} could not be loaded.`]);
+          console.error(`[DataContext] ${labels[index]} could not be loaded:`, result.reason);
+        } else if (index === 0) setTenants(result.value as PlatformTenant[]);
+        else if (index === 1) setPlatformUsers(result.value as PlatformUser[]);
+        else if (index === 2) setAuditLogs(result.value as AuditLogEntry[]);
+        else setAdminWorkspaces(result.value as Awaited<ReturnType<typeof adminService.getWorkspaces>>);
+      });
+    };
+    void loadAdminData();
+    return () => {
+      cancelled = true;
+      if (adminDataRequest.current.isCurrent(requestId)) adminDataRequest.current.invalidate();
+    };
+  }, [isAuthenticated, authUser?.isPlatformAdmin, authUser?.id]);
+
+  // --------------------------------------------------
+  // LOAD WORKSPACES AFTER AUTHENTICATION
+  // --------------------------------------------------
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = async () => {
+      if (!isAuthenticated) return;
+
+      try {
+        const workspaceList = await refreshWorkspaces();
+
+        if (cancelled) return;
+
+      } catch (error) {
+        if (!cancelled) {
+          setWorkspaceDataErrors((previous) => [...previous, 'Workspace memberships or active access could not be loaded.']);
+          console.error(
+            '[DataContext] Failed to load workspaces:',
+            error
+          );
+        }
+      }
+    };
+
+    void load();
+
+    return () => {
+      cancelled = true;
     };
   }, [isAuthenticated, refreshWorkspaces]);
 
-  // ----------------- LOAD WORKSPACE-SCOPED RESOURCES -----------------
+  // --------------------------------------------------
+  // LOAD WORKSPACE-SCOPED RESOURCES
+  // --------------------------------------------------
+
   useEffect(() => {
-    let isMounted = true;
-    if (!activeWorkspaceId) return;
+    let cancelled = false;
+    if (!isAuthenticated || !activeWorkspaceId || !activeWorkspace) {
+      clearWorkspaceData();
+      if (isAuthenticated && workspaceSwitchPending.current) setIsWorkspaceDataLoading(true);
+      return () => { cancelled = true; };
+    }
 
-    async function loadWorkspaceData() {
-      const isBuilding = activeWorkspace.type === 'BUILDING';
+    const workspaceId = activeWorkspaceId;
+    const workspaceType = activeWorkspace.type;
+    const requestId = workspaceResourceRequest.current.next();
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    const isCurrentScope = () =>
+      !cancelled &&
+      workspaceResourceRequest.current.isCurrent(requestId) &&
+      sessionGeneration.current.isCurrent(generation) &&
+      sessionIdentity.current.authenticated &&
+      sessionIdentity.current.userId === userId &&
+      activeWorkspaceIdRef.current === workspaceId &&
+      activeWorkspaceTypeRef.current === workspaceType;
 
-      // 1. Members
-      try {
-        const mems = await workspaceService.getMembers(activeWorkspaceId).catch(() => null);
-        if (isMounted && Array.isArray(mems)) {
-          setMembers(mems);
-        }
-      } catch {
-        // Safe fallback
-      }
+    setWorkspaceDataErrors([]);
+    clearWorkspaceData();
+    setIsWorkspaceDataLoading(true);
 
-      // 2. Living resources
-      if (!isBuilding) {
-        try {
-          const exps = await livingService.getExpenses(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(exps)) setExpenses(exps);
-        } catch { }
+    const loadResource = async <T,>(
+      resourceName: string,
+      loader: () => Promise<T[]>,
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+    ) => {
+      await loadScopedResource({
+        name: resourceName,
+        workspaceId,
+        workspaceType,
+        load: loader,
+        isCurrent: isCurrentScope,
+        onData: setter,
+        onState: (state) => setWorkspaceResourceStates((previous) => ({ ...previous, [resourceName]: state })),
+        onError: (error) => {
+          const message = `${resourceName} could not be loaded.`;
+          setWorkspaceDataErrors((previous) => previous.includes(message) ? previous : [...previous, message]);
+          console.error(`[DataContext] Failed to load ${resourceName}:`, error);
+        },
+      });
+    };
 
-        try {
-          const tsks = await livingService.getTasks(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(tsks)) setTasks(tsks);
-        } catch { }
+    const resources: Promise<void>[] = [
+      loadResource('members', () => workspaceService.getMembers(workspaceId), setMembers),
+    ];
 
-        try {
-          const shp = await livingService.getShoppingItems(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(shp)) setShoppingList(shp);
-        } catch { }
-
-        try {
-          const bls = await livingService.getBills(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(bls)) setBills(bls);
-        } catch { }
-
-        try {
-          const sets = await livingService.getSettlements(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(sets)) setSettlements(sets);
-        } catch { }
-
-        try {
-          const rls = await livingService.getRules(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(rls)) setLivingRules(rls);
-        } catch { }
-
-        try {
-          const onb = await livingService.getOnboardingItems(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(onb)) setOnboardingItems(onb);
-        } catch { }
-
-        try {
-          const gst = await livingService.getGuests(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(gst)) setGuests(gst);
-        } catch { }
-
-        try {
-          const fac = await livingService.getFacilities(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(fac)) setFacilities(fac);
-        } catch { }
-
-        try {
-          const resv = await livingService.getReservations(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(resv)) setReservations(resv);
-        } catch { }
-
-        try {
-          const mtn = await livingService.getMaintenanceRequests(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(mtn)) setLivingMaintenance(mtn);
-        } catch { }
-
-        try {
-          const evts = await livingService.getCalendarEvents(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(evts)) {
-            setCalendarEvents(evts.map((e: any) => ({
-              id: e.id,
-              title: e.title,
-              date: e.startDate ? e.startDate.slice(0, 10) : '2026-11-20',
-              time: e.startDate ? e.startDate.slice(11, 16) : '10:00',
-              type: 'COMMUNITY',
-              location: e.location || 'Household',
-              organizer: e.creator?.fullName || 'Roommate',
-              description: e.description || '',
-              requiredAttendance: false,
-            })));
-          }
-        } catch { }
-      }
-
-      // 3. Building resources
-      if (isBuilding) {
-        try {
-          const unts = await buildingsService.getUnits(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(unts)) setUnits(unts);
-        } catch { }
-
-        try {
-          const conts = await buildingsService.getContributions(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(conts)) setContributions(conts);
-        } catch { }
-
-        try {
-          const tkts = await buildingsService.getTickets(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(tkts)) setTickets(tkts);
-        } catch { }
-
-        try {
-          const provs = await buildingsService.getProviders(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(provs)) setProviders(provs);
-        } catch { }
-
-        try {
-          const docs = await buildingsService.getDocuments(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(docs)) setDocuments(docs);
-        } catch { }
-
-        try {
-          const ancs = await buildingsService.getAnnouncements(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(ancs)) setAnnouncements(ancs);
-        } catch { }
-
-        try {
-          const meets = await buildingsService.getMeetings(activeWorkspaceId).catch(() => null);
-          if (isMounted && Array.isArray(meets)) setMeetings(meets);
-        } catch { }
-
-        try {
-          const exps = await buildingsService.getExpenses(activeWorkspaceId).catch(() => null);
-          if (isMounted && exps) setBuildingExpenses(exps);
-        } catch { }
-
-        try {
-          const pays = await buildingsService.getPayments(activeWorkspaceId).catch(() => null);
-          if (isMounted && pays) setPayments(pays);
-        } catch { }
-
-        try {
-          const ints = await buildingsService.getInterventions(activeWorkspaceId).catch(() => null);
-          if (isMounted && ints) setInterventions(ints);
-        } catch { }
-      }
-
-      // 4. Notifications & Audit Logs
-      try {
-        const notifRes = await apiClient.get<{ notifications: any[] }>('/notifications').catch(() => null);
-        if (isMounted && Array.isArray(notifRes?.notifications)) {
-          setNotifications(
-            notifRes.notifications.map((n: any) => ({
-              id: n.id,
-              title: n.title,
-              message: n.message,
-              category: (n.type?.toUpperCase() || 'COMMUNITY') as any,
-              timestamp: n.createdAt ? new Date(n.createdAt).toISOString() : new Date().toISOString(),
-              read: !!n.isRead,
-            }))
-          );
-        }
-      } catch { }
-
-      try {
-        const auditRes = await apiClient.get<any>(`/workspaces/${activeWorkspaceId}/audit-logs`).catch(() => null);
-        const logItems = auditRes?.items || auditRes?.auditLogs;
-        if (isMounted && Array.isArray(logItems)) {
-          setAuditLogs(
-            logItems.map((log: any) => ({
-              id: log.id,
-              timestamp: log.createdAt ? new Date(log.createdAt).toISOString() : new Date().toISOString(),
-              actorName: log.user?.fullName || 'System',
-              actorEmail: log.user?.email || 'system@nestora.app',
-              actorRole: 'RESIDENT',
-              action: log.action,
-              category: 'SYSTEM',
-              details: `${log.entityType} ID: ${log.entityId}`,
-              ipAddress: '127.0.0.1',
-              status: 'SUCCESS',
-            }))
-          );
-        }
-      } catch { }
-
-      // 5. Admin data if current user is platform admin
-      if (currentUser.role === 'PLATFORM_ADMIN') {
-        try {
-          const tnts = await adminService.getTenants().catch(() => null);
-          if (isMounted && tnts && tnts.length > 0) setTenants(tnts);
-        } catch { }
-
-        try {
-          const usrs = await adminService.getUsers().catch(() => null);
-          if (isMounted && usrs && usrs.length > 0) setPlatformUsers(usrs);
-        } catch { }
+    if (workspaceType === 'LIVING') {
+      resources.push(
+        loadResource('expenses', () => livingService.getExpenses(workspaceId), setExpenses),
+        loadResource('tasks', () => livingService.getTasks(workspaceId), setTasks),
+        loadResource('shoppingItems', () => livingService.getShoppingItems(workspaceId), setShoppingList),
+        loadResource('bills', () => livingService.getBills(workspaceId), setBills),
+        loadResource('settlements', () => livingService.getSettlements(workspaceId), setSettlements),
+        loadResource('rules', () => livingService.getRules(workspaceId), setLivingRules),
+        loadResource('onboardingItems', () => livingService.getOnboardingItems(workspaceId), setOnboardingItems),
+        loadResource('guests', () => livingService.getGuests(workspaceId), setGuests),
+        loadResource('facilities', () => livingService.getFacilities(workspaceId), setFacilities),
+        loadResource('reservations', () => livingService.getReservations(workspaceId), setReservations),
+        loadResource('maintenanceRequests', () => livingService.getMaintenanceRequests(workspaceId), setLivingMaintenance),
+        loadResource<MasterCalendarEvent>('calendarEvents', async () => (await livingService.getCalendarEvents(workspaceId)).map((event: any) => ({
+          id: event.id,
+          title: event.title,
+          date: event.startDate ? event.startDate.slice(0, 10) : '',
+          time: event.startDate ? event.startDate.slice(11, 16) : '',
+          type: 'COMMUNITY' as const,
+          location: event.location || '',
+          organizer: event.creator?.fullName || '',
+          description: event.description || '',
+        })), setCalendarEvents),
+      );
+    } else {
+      resources.push(
+        loadResource('units', () => buildingsService.getUnits(workspaceId), setUnits),
+        loadResource('contributions', () => buildingsService.getContributions(workspaceId), setContributions),
+        loadResource('maintenanceTickets', () => buildingsService.getTickets(workspaceId), setTickets),
+        loadResource('serviceProviders', () => buildingsService.getProviders(workspaceId), setProviders),
+        loadResource('documents', () => buildingsService.getDocuments(workspaceId), setDocuments),
+        loadResource('announcements', () => buildingsService.getAnnouncements(workspaceId), setAnnouncements),
+        loadResource('meetings', () => buildingsService.getMeetings(workspaceId), setMeetings),
+        loadResource('buildingExpenses', () => buildingsService.getExpenses(workspaceId), setBuildingExpenses),
+        loadResource('payments', () => buildingsService.getPayments(workspaceId), setPayments),
+      );
+      if (hasInterventionReadAccess) {
+        resources.push(loadResource('interventions', () => buildingsService.getInterventions(workspaceId), setInterventions));
+      } else {
+        setInterventions([]);
       }
     }
 
-    loadWorkspaceData();
+    void Promise.all(resources).finally(() => {
+      if (isCurrentScope()) setIsWorkspaceDataLoading(false);
+    });
+
     return () => {
-      isMounted = false;
+      cancelled = true;
+      if (workspaceResourceRequest.current.isCurrent(requestId)) workspaceResourceRequest.current.invalidate();
     };
-  }, [activeWorkspaceId, activeWorkspace.type, currentUser.role]);
+  }, [isAuthenticated, activeWorkspaceId, activeWorkspace?.type, authUser?.id, hasInterventionReadAccess, clearWorkspaceData, workspaceService, livingService, buildingsService]);
 
-  // Sync active workspace ID for quick session restore
-  useEffect(() => {
-    storage.set('active_workspace_id', activeWorkspaceId);
-  }, [activeWorkspaceId]);
+  // ==================================================
+  // MUTATION ACTIONS
+  // ==================================================
 
-  // ----------------- MUTATION ACTIONS -----------------
+  // --------------------------------------------------
+  // CURRENT USER
+  // --------------------------------------------------
 
   const updateCurrentUser = async (updates: Partial<User>) => {
-    let nextUser: User = { ...currentUser, ...updates };
-    setCurrentUser(nextUser);
-    storage.set('current_user', nextUser);
-    try {
-      const res = await apiClient.patch<{ profile?: any; user?: any }>('/users/me', {
-        fullName: updates.name,
-        email: updates.email,
-        phone: updates.phone,
-        avatar: updates.avatarUrl,
-      });
-      const p = res?.profile || res?.user;
-      if (p) {
-        nextUser = {
-          ...nextUser,
-          id: p.id || nextUser.id,
-          name: p.fullName || nextUser.name,
-          email: p.email || nextUser.email,
-          phone: p.phone ?? nextUser.phone,
-          avatarUrl: p.avatar || nextUser.avatarUrl,
-        };
-        setCurrentUser(nextUser);
-        storage.set('current_user', nextUser);
-      }
-      if (updates.notificationPreferences) {
-        await apiClient.patch('/users/me/settings', {
-          emailNotifications: updates.notificationPreferences.email,
-          pushNotifications: updates.notificationPreferences.push,
-        });
-      }
-    } catch (err) {
-      console.warn('Profile sync note:', err);
-      throw err;
+    if (!currentUser) {
+      throw new Error('No authenticated user.');
     }
-    addAuditLog('USER_PROFILE_UPDATED', 'AUTH', 'Updated user profile attributes and settings.');
+
+    const payload: Record<string, unknown> = {};
+
+    if (updates.name !== undefined) {
+      payload.fullName = updates.name;
+    }
+
+    if (updates.email !== undefined) {
+      payload.email = updates.email;
+    }
+
+    if (updates.phone !== undefined) {
+      payload.phone = updates.phone;
+    }
+
+    if (updates.avatarUrl !== undefined) {
+      payload.avatar = updates.avatarUrl;
+    }
+
+    const response = await apiClient.patch<{
+      profile?: any;
+      user?: any;
+    }>('/users/me', payload);
+
+    const profile = response?.profile || response?.user;
+
+    if (profile) {
+      setCurrentUser((previous) => {
+        if (!previous) return previous;
+
+        return {
+          ...previous,
+          id: profile.id || previous.id,
+          name: profile.fullName || previous.name,
+          email: profile.email || previous.email,
+          phone: profile.phone ?? previous.phone,
+          avatarUrl: profile.avatar ?? previous.avatarUrl,
+        };
+      });
+    }
+
+    if (updates.notificationPreferences) {
+      await apiClient.patch('/users/me/settings', {
+        emailNotifications:
+          updates.notificationPreferences.email,
+        pushNotifications:
+          updates.notificationPreferences.push,
+      });
+    }
   };
+
+  // --------------------------------------------------
+  // WORKSPACE SWITCHING
+  // --------------------------------------------------
 
   const switchWorkspace = async (workspaceId: string) => {
-    setActiveWorkspaceId(workspaceId);
-    storage.set('active_workspace_id', workspaceId);
-    apiClient.setActiveWorkspaceId(workspaceId);
+    const requestId = workspaceSwitchRequest.current.next();
+    const operationId = workspaceOperationRequest.current.next();
+    workspaceRefreshRequest.current.invalidate();
+    setIsWorkspaceListLoading(false);
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    const targetWorkspace = workspacesRef.current.find(
+      (workspace) => workspace.id === workspaceId
+    );
+
+    if (!isAuthenticated || !userId) {
+      throw new Error('An authenticated user is required to select a workspace.');
+    }
+    if (!targetWorkspace) {
+      throw new Error('Workspace not found.');
+    }
+
+    const isLatest = () =>
+      workspaceSwitchRequest.current.isCurrent(requestId) &&
+      workspaceOperationRequest.current.isCurrent(operationId) &&
+      sessionGeneration.current.isCurrent(generation) &&
+      sessionIdentity.current.authenticated &&
+      sessionIdentity.current.userId === userId;
+
+    workspaceResourceRequest.current.invalidate();
+    workspaceSwitchPending.current = true;
+    clearWorkspaceData();
+    commitActiveWorkspaceId('');
+    storage.set('active_workspace_id', '');
+    setIsWorkspaceDataLoading(true);
     try {
       const selected = await workspaceService.selectWorkspace(workspaceId);
-      setCurrentUser((prev) => ({
-        ...prev,
-        currentWorkspaceId: workspaceId,
-        role: selected.role,
-      }));
-    } catch {
-      const local = workspaces.find((w) => w.id === workspaceId);
-      if (local) {
-        setCurrentUser((prev) => ({
-          ...prev,
-          currentWorkspaceId: workspaceId,
-          role: local.role,
-        }));
+      if (!isLatest()) throw new Error('Workspace selection was superseded by a newer selection or session.');
+      if (selected.id !== workspaceId) {
+        throw new Error('Workspace selection returned a different workspace than requested.');
       }
+      if (selected.type !== targetWorkspace.type) {
+        throw new Error('Workspace selection returned a different workspace type than requested.');
+      }
+
+      const nextWorkspaces = workspacesRef.current.map((workspace) =>
+        workspace.id === workspaceId ? { ...workspace, ...selected } : workspace
+      );
+      commitWorkspaceList(nextWorkspaces);
+      workspaceSwitchPending.current = false;
+      commitActiveWorkspaceId(workspaceId);
+      storage.set('active_workspace_id', workspaceId);
+    } catch (error) {
+      // Reject stale calls so their callers do not navigate to a workspace
+      // that did not become the confirmed active selection.
+      if (!isLatest()) throw error;
+      workspaceSwitchPending.current = false;
+      clearWorkspaceData();
+      commitActiveWorkspaceId('');
+      storage.set('active_workspace_id', '');
+      setIsWorkspaceDataLoading(false);
+      const message = 'The selected workspace could not be opened.';
+      setWorkspaceDataErrors([message]);
+      setWorkspaceResourceStates({
+        workspaceSelection: { workspaceId, workspaceType: targetWorkspace.type, status: 'error', message },
+      });
+      throw error;
     }
-    addAuditLog('WORKSPACE_SWITCHED', 'ACCESS', `Switched active workspace context to ${workspaceId}`);
   };
 
-  const createWorkspace = async (wsData: Omit<Workspace, 'id' | 'membersCount' | 'activeSince'>) => {
+  // --------------------------------------------------
+  // CREATE WORKSPACE
+  // --------------------------------------------------
+
+  const createWorkspace = async (wsData: CreateWorkspaceDTO): Promise<Workspace> => {
+    const operationId = workspaceOperationRequest.current.next();
+    workspaceRefreshRequest.current.invalidate();
+    workspaceSwitchRequest.current.invalidate();
+    workspaceResourceRequest.current.invalidate();
+    workspaceSwitchPending.current = false;
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    if (!isAuthenticated || !userId) throw new Error('An authenticated user is required to create a workspace.');
+    clearWorkspaceData();
+    commitActiveWorkspaceId('');
+    storage.set('active_workspace_id', '');
+
+    const isCurrentSession = () =>
+      sessionGeneration.current.isCurrent(generation) &&
+      sessionIdentity.current.authenticated &&
+      sessionIdentity.current.userId === userId;
+    const create = async () => {
+      const created = await workspaceService.createWorkspace(wsData);
+      if (!workspaceOperationRequest.current.isCurrent(operationId) || !isCurrentSession()) {
+        throw new Error('Your session changed while the workspace was being created. Refresh and try again.');
+      }
+      return created;
+    };
+
     try {
-      const created = await workspaceService.createWorkspace({
-        name: wsData.name,
-        type: wsData.type,
-        address: wsData.address,
+      const verified = await createAndActivateWorkspace(wsData, {
+        create,
+        refresh: refreshWorkspaces,
+        select: switchWorkspace,
       });
-      setWorkspaces((prev) => [...prev, created]);
-      setActiveWorkspaceId(created.id);
-      addAuditLog('WORKSPACE_CREATED', 'SYSTEM', `Created new workspace "${created.name}" of type ${created.type}`);
-    } catch {
-      const fallback: Workspace = {
-        ...wsData,
-        id: `ws_${Date.now()}`,
-        membersCount: 1,
-        activeSince: 'Just now',
-      };
-      setWorkspaces((prev) => [...prev, fallback]);
-      setActiveWorkspaceId(fallback.id);
+      return verified;
+    } catch (error) {
+      if (isCurrentSession()) {
+        workspaceResourceRequest.current.invalidate();
+        clearWorkspaceData();
+        commitActiveWorkspaceId('');
+        storage.set('active_workspace_id', '');
+      }
+      // refreshWorkspaces can select a saved workspace automatically. If any
+      // step in this flow fails, clear that context so the UI cannot claim the
+      // newly created workspace is active without verified selection.
+      throw error;
     }
   };
 
-  const updateWorkspace = async (id: string, updates: Partial<Workspace>) => {
-    try {
-      const updated = await workspaceService.updateWorkspace(id, {
-        name: updates.name,
-        description: updates.description,
-        address: updates.address,
-        city: updates.city,
-        numberOfFloors: updates.numberOfFloors,
-      });
-      setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, ...updated } : w)));
-    } catch (err) {
-      console.warn('Update workspace note:', err);
-      setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, ...updates } : w)));
-    }
-    addAuditLog('WORKSPACE_UPDATED', 'SYSTEM', `Updated workspace #${id}`);
+  // --------------------------------------------------
+  // UPDATE WORKSPACE
+  // --------------------------------------------------
+
+  const updateWorkspace = async (
+    id: string,
+    updates: Partial<Workspace>
+  ) => {
+    const updated = await workspaceService.updateWorkspace(id, {
+      name: updates.name,
+      description: updates.description,
+      address: updates.address,
+      city: updates.city,
+      numberOfFloors: updates.numberOfFloors,
+    });
+
+    commitWorkspaceList(workspacesRef.current.map((workspace) =>
+        workspace.id === id
+          ? { ...workspace, ...updated }
+          : workspace
+      ));
   };
+
+  // --------------------------------------------------
+  // ARCHIVE WORKSPACE
+  // --------------------------------------------------
 
   const deleteWorkspace = async (id: string) => {
-    try {
-      await workspaceService.deleteWorkspace(id);
-    } catch (err) {
-      console.warn('Delete workspace note:', err);
-    }
-    setWorkspaces((prev) => prev.filter((w) => w.id !== id));
+    // Backend DELETE endpoint archives the workspace.
+    await workspaceService.deleteWorkspace(id);
+
+    const remainingWorkspaces = workspacesRef.current.filter(
+      (workspace) => workspace.id !== id
+    );
+
+    commitWorkspaceList(remainingWorkspaces);
+
     if (activeWorkspaceId === id) {
-      const remaining = workspaces.filter((w) => w.id !== id);
-      if (remaining.length > 0) {
-        switchWorkspace(remaining[0].id);
+      const nextWorkspace = remainingWorkspaces[0] ?? null;
+
+      if (nextWorkspace) {
+        await switchWorkspace(nextWorkspace.id);
+      } else {
+        commitActiveWorkspaceId('');
+        storage.set('active_workspace_id', '');
+        clearWorkspaceData();
       }
     }
-    addAuditLog('WORKSPACE_DELETED', 'SYSTEM', `Deleted / archived workspace #${id}`);
   };
 
-  const transferOwnership = async (workspaceId: string, newOwnerId: string) => {
-    await workspaceService.transferOwnership(workspaceId, newOwnerId);
+  // --------------------------------------------------
+  // TRANSFER OWNERSHIP
+  // --------------------------------------------------
+
+  const transferOwnership = async (
+    workspaceId: string,
+    newOwnerId: string
+  ) => {
+    await workspaceService.transferOwnership(
+      workspaceId,
+      newOwnerId
+    );
+
     await refreshWorkspaces();
-    const mems = await workspaceService.getMembers(workspaceId).catch(() => []);
-    if (mems.length) setMembers(mems);
-    addAuditLog('WORKSPACE_OWNERSHIP_TRANSFERRED', 'ACCESS', `Transferred ownership of workspace #${workspaceId} to user #${newOwnerId}`);
+
+    const updatedMembers =
+      await workspaceService.getMembers(workspaceId);
+
+    setMembers(updatedMembers);
   };
 
-  const inviteMember = async (memberData: Omit<WorkspaceMember, 'id' | 'joinedDate' | 'status'>) => {
+  // --------------------------------------------------
+  // MEMBERS
+  // --------------------------------------------------
+
+  const loadMembersForWorkspace = async (workspaceId: string): Promise<WorkspaceMember[]> => {
+    const generation = sessionGeneration.current.current;
+    const userId = authUser?.id ?? null;
+    const isCurrent = () =>
+      sessionGeneration.current.isCurrent(generation) &&
+      sessionIdentity.current.authenticated &&
+      sessionIdentity.current.userId === userId &&
+      activeWorkspaceIdRef.current === workspaceId;
+    const workspace = workspacesRef.current.find((item) => item.id === workspaceId);
+    if (!workspace) throw new Error('The selected workspace is no longer available.');
+    setWorkspaceResourceStates((previous) => ({
+      ...previous,
+      members: { workspaceId, workspaceType: workspace.type, status: 'loading' },
+    }));
     try {
-      const invited = await workspaceService.inviteMember(activeWorkspaceId, {
-        name: memberData.name,
-        email: memberData.email,
-        role: memberData.role,
-        unitOrRoom: memberData.unitOrRoom,
-      });
-      setMembers((prev) => [...prev, invited]);
-      addAuditLog('MEMBER_INVITED', 'ACCESS', `Invited ${memberData.name} (${memberData.email}) as ${memberData.role}`);
-    } catch {
-      const fallback: WorkspaceMember = {
-        ...memberData,
-        id: `mem_${Date.now()}`,
-        joinedDate: 'Invited just now',
-        status: 'INVITED',
-      };
-      setMembers((prev) => [...prev, fallback]);
+      const updatedMembers = await workspaceService.getMembers(workspaceId);
+      if (!isCurrent()) throw new Error('Workspace changed while member data was refreshing. Retry the current workspace.');
+      setMembers(updatedMembers);
+      setWorkspaceResourceStates((previous) => ({
+        ...previous,
+        members: {
+          workspaceId,
+          workspaceType: workspace.type,
+          status: updatedMembers.length === 0 ? 'empty' : 'success',
+        },
+      }));
+      setWorkspaceDataErrors((previous) => previous.filter((message) => message !== 'members could not be loaded.'));
+      return updatedMembers;
+    } catch (error) {
+      if (isCurrent()) {
+        const message = 'members could not be loaded.';
+        setWorkspaceResourceStates((previous) => ({
+          ...previous,
+          members: { workspaceId, workspaceType: workspace.type, status: 'error', message },
+        }));
+        setWorkspaceDataErrors((previous) => previous.includes(message) ? previous : [...previous, message]);
+      }
+      throw error;
     }
   };
 
-  const updateMemberRole = async (memberId: string, role: UserRole) => {
-    setMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, role } : m)));
-    try {
-      await workspaceService.updateMemberRole(activeWorkspaceId, memberId, role);
-    } catch (err) {
-      console.warn('Update member role note:', err);
+  const refreshWorkspaceMembers = async (): Promise<WorkspaceMember[]> => {
+    const workspaceId = activeWorkspaceIdRef.current;
+    if (!workspaceId) throw new Error('No active workspace selected.');
+    return loadMembersForWorkspace(workspaceId);
+  };
+
+  const inviteMember = async (invitation: { email: string; role?: string }): Promise<{ token: string; email: string }> => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('MEMBER_ROLE_UPDATED', 'ACCESS', `Modified role for member #${memberId} to ${role}`);
+    const workspaceId = activeWorkspaceId;
+    const created = await workspaceService.inviteMember(workspaceId, invitation);
+    return { token: created.token, email: created.member.email };
+  };
+
+  const updateMemberRole = async (
+    memberId: string,
+    roleId: string,
+  ) => {
+    const workspaceId = activeWorkspaceId;
+    if (!workspaceId) {
+      throw new Error('No active workspace selected.');
+    }
+
+    await workspaceService.updateMemberRole(workspaceId, memberId, roleId);
+    await refreshWorkspaces();
+    await loadMembersForWorkspace(workspaceId);
+  };
+
+  const updateMemberStatus = async (
+    memberId: string,
+    status: 'ACTIVE' | 'SUSPENDED',
+  ) => {
+    const workspaceId = activeWorkspaceId;
+    if (!workspaceId) throw new Error('No active workspace selected.');
+    await workspaceService.updateMemberStatus(workspaceId, memberId, status);
+    await refreshWorkspaces();
+    await loadMembersForWorkspace(workspaceId);
   };
 
   const removeMember = async (memberId: string) => {
-    try {
-      await workspaceService.removeMember(activeWorkspaceId, memberId);
-    } catch (err) {
-      console.warn('Remove member note:', err);
+    const workspaceId = activeWorkspaceId;
+    if (!workspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    setMembers((prev) => prev.filter((m) => m.id !== memberId));
-    addAuditLog('MEMBER_REMOVED', 'ACCESS', `Removed member #${memberId} from workspace #${activeWorkspaceId}`);
+    await workspaceService.removeMember(workspaceId, memberId);
+    await refreshWorkspaces();
+    await loadMembersForWorkspace(workspaceId);
   };
 
-  // Living Expense mutations
-  const addExpense = async (expData: Omit<Expense, 'id'>) => {
-    const tempId = `exp_${Date.now()}`;
-    const newExp: Expense = { ...expData, id: tempId };
-    setExpenses((prev) => [newExp, ...prev]);
+  // ==================================================
+  // LIVING: EXPENSES
+  // ==================================================
 
-    try {
-      const created = await livingService.createExpense(activeWorkspaceId, {
-        title: expData.title,
-        amount: expData.amount,
-        category: expData.category,
-        splitMethod: expData.splitType || 'EQUAL',
-        participants: expData.splitWith.map((sw) => ({
-          userId: sw.memberId.startsWith('usr_') || sw.memberId.includes('-') ? sw.memberId : currentUser.id,
-          amount: sw.shareAmount,
-        })),
-        date: expData.date,
-        description: expData.notes,
-      });
-      setExpenses((prev) => prev.map((e) => (e.id === tempId ? created : e)));
-    } catch (err) {
-      console.warn('Backend expense recording note:', err);
+  const addExpense = async (
+    expenseData: Omit<Expense, 'id'>
+  ) => {
+    if (!activeWorkspaceId || !currentUser) {
+      throw new Error('An authenticated workspace is required.');
     }
-    addAuditLog('EXPENSE_RECORDED', 'FINANCIAL_RECORD', `Recorded shared expense "${newExp.title}" for $${newExp.amount.toFixed(2)}`);
+
+    const created = await livingService.createExpense(
+      activeWorkspaceId,
+      {
+        title: expenseData.title,
+        amount: expenseData.amount,
+        category: expenseData.category,
+        payerUserId: expenseData.paidById,
+        splitMethod: expenseData.splitType || 'EQUAL',
+        participants: expenseData.splitWith.map((participant) => ({
+          userId: participant.memberId,
+          ...(expenseData.splitType === 'PERCENTAGE'
+            ? { percentage: expenseData.amount > 0 ? (participant.shareAmount / expenseData.amount) * 100 : 0 }
+            : { amount: participant.shareAmount }),
+        })),
+        date: expenseData.date,
+        description: expenseData.notes,
+      }
+    );
+
+    setExpenses((previous) => [created, ...previous]);
   };
 
   const deleteExpense = async (id: string) => {
-    setExpenses((prev) => prev.filter((e) => e.id !== id));
-    try {
-      await livingService.deleteExpense(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete expense note:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('EXPENSE_DELETED', 'FINANCIAL_RECORD', `Deleted expense record #${id}`);
+
+    await livingService.deleteExpense(activeWorkspaceId, id);
+
+    setExpenses((previous) =>
+      previous.filter((expense) => expense.id !== id)
+    );
   };
 
-  const updateExpense = async (id: string, updates: Partial<Expense>) => {
-    setExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
-    try {
-      const payload: any = {};
-      if (updates.title) payload.title = updates.title;
-      if (updates.amount !== undefined) payload.amount = updates.amount;
-      if (updates.category) payload.category = updates.category;
-      if (updates.notes !== undefined) payload.description = updates.notes;
-      if (updates.splitType && updates.splitWith) {
-        payload.splitMethod = updates.splitType;
-        payload.participants = updates.splitWith.map((sw) => ({
-          userId: sw.memberId.startsWith('usr_') || sw.memberId.includes('-') ? sw.memberId : currentUser.id,
-          amount: sw.shareAmount,
-        }));
-      }
-      await livingService.updateExpense(activeWorkspaceId, id, payload);
-    } catch (err) {
-      console.warn('Update expense note:', err);
+  const updateExpense = async (
+    id: string,
+    updates: Partial<Expense>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('EXPENSE_UPDATED', 'FINANCIAL_RECORD', `Updated shared expense #${id}`);
+
+    const payload: Record<string, unknown> = {};
+
+    if (updates.title !== undefined) {
+      payload.title = updates.title;
+    }
+
+    if (updates.amount !== undefined) {
+      payload.amount = updates.amount;
+    }
+
+    if (updates.category !== undefined) {
+      payload.category = updates.category;
+    }
+
+    if (updates.notes !== undefined) {
+      payload.description = updates.notes;
+    }
+
+    if (updates.paidById !== undefined) {
+      payload.payerUserId = updates.paidById;
+    }
+
+    if (
+      updates.splitType !== undefined &&
+      updates.splitWith !== undefined
+    ) {
+      payload.splitMethod = updates.splitType;
+      payload.participants = updates.splitWith.map((participant) => ({
+        userId: participant.memberId,
+        ...(updates.splitType === 'PERCENTAGE' && updates.amount
+          ? { percentage: (participant.shareAmount / updates.amount) * 100 }
+          : { amount: participant.shareAmount }),
+      }));
+    }
+
+    const updated = await livingService.updateExpense(
+      activeWorkspaceId,
+      id,
+      payload
+    );
+
+    setExpenses((previous) =>
+      previous.map((expense) =>
+        expense.id === id
+          ? { ...expense, ...updated }
+          : expense
+      )
+    );
   };
 
-  // Debts & settlements
-  const recordSettlement = async (settlementData: Omit<InternalSettlement, 'id' | 'date'>) => {
-    const newSet: InternalSettlement = {
-      ...settlementData,
-      id: `set_${Date.now()}`,
-      date: new Date().toISOString().slice(0, 10),
-    };
-    setSettlements((prev) => [newSet, ...prev]);
+  // ==================================================
+  // LIVING: SETTLEMENTS
+  // ==================================================
 
-    try {
-      await livingService.recordSettlement(activeWorkspaceId, settlementData.fromMemberId, {
+  const recordSettlement = async (
+    settlementData: Omit<InternalSettlement, 'id' | 'date'>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
+    }
+
+    await livingService.recordSettlement(
+      activeWorkspaceId,
+      settlementData.fromMemberId,
+      {
         amount: settlementData.amount,
         method: 'CASH',
         note: settlementData.note,
-      });
-    } catch (err) {
-      console.warn('Record settlement note:', err);
+      }
+    );
+
+    const updatedSettlements =
+      await livingService.getSettlements(activeWorkspaceId);
+
+    setSettlements(updatedSettlements);
+  };
+
+  const confirmSettlement = async (id: string) => {
+    // No confirmation endpoint has been verified yet.
+    // Do not change local status without backend confirmation.
+    throw new Error(
+      `Settlement confirmation is not connected to the backend yet. Settlement ID: ${id}`
+    );
+  };
+
+  // ==================================================
+  // LIVING: TASKS
+  // ==================================================
+
+  const addTask = async (
+    taskData: Omit<ChoreTask, 'id'>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('SETTLEMENT_RECORDED', 'FINANCIAL_RECORD', `Recorded internal debt settlement of $${newSet.amount.toFixed(2)}`);
-  };
 
-  const confirmSettlement = (id: string) => {
-    setSettlements((prev) => prev.map((s) => (s.id === id ? { ...s, status: 'CONFIRMED' } : s)));
-    addAuditLog('SETTLEMENT_CONFIRMED', 'FINANCIAL_RECORD', `Confirmed internal mutual settlement record #${id}`);
-  };
-
-  // Tasks
-  const addTask = async (taskData: Omit<ChoreTask, 'id'>) => {
-    const tempId = `tsk_${Date.now()}`;
-    const newTask: ChoreTask = { ...taskData, id: tempId };
-    setTasks((prev) => [...prev, newTask]);
-
-    try {
-      const created = await livingService.createTask(activeWorkspaceId, {
+    const created = await livingService.createTask(
+      activeWorkspaceId,
+      {
         title: taskData.title,
-        priority: 'MEDIUM',
+        priority: taskData.priority,
         description: taskData.description,
         dueDate: taskData.dueDate,
-        assigneeIds: taskData.assignedToId ? [taskData.assignedToId] : undefined,
-      });
-      setTasks((prev) => prev.map((t) => (t.id === tempId ? created : t)));
-    } catch (err) {
-      console.warn('Create task note:', err);
-    }
-    addAuditLog('CHORE_CREATED', 'TASK', `Added chore task "${newTask.title}" assigned to ${newTask.assignedToName}`);
-  };
-
-  const updateTask = async (id: string, updates: Partial<ChoreTask>) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...updates } : t)));
-    try {
-      const payload: any = {};
-      if (updates.title) payload.title = updates.title;
-      if (updates.description !== undefined) payload.description = updates.description;
-      if (updates.dueDate) payload.dueDate = updates.dueDate;
-      if (updates.assignedToId) {
-        payload.assignedUserIds = [updates.assignedToId];
+        assigneeIds: taskData.assignedToId
+          ? [taskData.assignedToId]
+          : undefined,
       }
-      await livingService.updateTask(activeWorkspaceId, id, payload);
-    } catch (err) {
-      console.warn('Update task note:', err);
-    }
-    addAuditLog('CHORE_UPDATED', 'TASK', `Updated task #${id}`);
+    );
+
+    setTasks((previous) => [...previous, created]);
   };
 
-  const updateTaskStatus = async (id: string, status: ChoreTask['status']) => {
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === id
-          ? {
-            ...t,
-            status,
-            lastCompletedDate: status === 'COMPLETED' ? new Date().toISOString().slice(0, 10) : t.lastCompletedDate,
-          }
-          : t
+  const updateTask = async (
+    id: string,
+    updates: Partial<ChoreTask>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
+    }
+
+    const payload: Record<string, unknown> = {};
+
+    if (updates.title !== undefined) {
+      payload.title = updates.title;
+    }
+
+    if (updates.priority !== undefined) {
+      payload.priority = updates.priority;
+    }
+
+    if (updates.description !== undefined) {
+      payload.description = updates.description;
+    }
+
+    if (updates.dueDate !== undefined) {
+      payload.dueDate = updates.dueDate;
+    }
+
+    if (updates.assignedToId !== undefined) {
+      payload.assignedUserIds = [updates.assignedToId];
+    }
+
+    const updated = await livingService.updateTask(
+      activeWorkspaceId,
+      id,
+      payload
+    );
+
+    setTasks((previous) =>
+      previous.map((task) =>
+        task.id === id ? { ...task, ...updated } : task
       )
     );
-    try {
-      await livingService.updateTaskStatus(activeWorkspaceId, id, status);
-    } catch (err) {
-      console.warn('Update task status note:', err);
+  };
+
+  const updateTaskStatus = async (
+    id: string,
+    status: ChoreTask['status']
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('CHORE_STATUS_UPDATED', 'TASK', `Updated task #${id} status to ${status}`);
+
+    await livingService.updateTaskStatus(
+      activeWorkspaceId,
+      id,
+      status
+    );
+
+    const updatedTasks =
+      await livingService.getTasks(activeWorkspaceId);
+
+    setTasks(updatedTasks);
   };
 
   const deleteTask = async (id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    try {
-      await livingService.deleteTask(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete task note:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('CHORE_DELETED', 'TASK', `Deleted chore task #${id}`);
+
+    await livingService.deleteTask(activeWorkspaceId, id);
+
+    setTasks((previous) =>
+      previous.filter((task) => task.id !== id)
+    );
   };
 
-  // Shopping
-  const addShoppingItem = async (itemData: Omit<ShoppingItem, 'id' | 'addedById' | 'addedByName' | 'purchased'>) => {
-    const newItem: ShoppingItem = {
-      ...itemData,
-      id: `shp_${Date.now()}`,
-      addedById: currentUser.id,
-      addedByName: currentUser.name,
-      purchased: false,
-    };
-    setShoppingList((prev) => [...prev, newItem]);
+  // ==================================================
+  // LIVING: SHOPPING
+  // ==================================================
 
-    try {
-      const lists = await livingService.getShoppingLists(activeWorkspaceId);
-      if (lists && lists.length > 0) {
-        await livingService.addShoppingItem(activeWorkspaceId, lists[0].id, itemData.name, 1);
-      }
-    } catch (err) {
-      console.warn('Add shopping item note:', err);
+  const addShoppingItem = async (
+    itemData: Omit<
+      ShoppingItem,
+      'id' | 'addedById' | 'addedByName' | 'purchased'
+    >
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('SHOPPING_ITEM_ADDED', 'TASK', `Added "${newItem.name}" to shared shopping list`);
+
+    const lists =
+      await livingService.getShoppingLists(activeWorkspaceId);
+
+    if (!lists.length) {
+      throw new Error(
+        'No shopping list exists for this workspace.'
+      );
+    }
+
+    await livingService.addShoppingItem(
+      activeWorkspaceId,
+      lists[0].id,
+      itemData.name,
+      1
+    );
+
+    const updatedItems =
+      await livingService.getShoppingItems(activeWorkspaceId);
+
+    setShoppingList(updatedItems);
   };
 
   const toggleShoppingItem = async (id: string) => {
-    const target = shoppingList.find((i) => i.id === id);
-    if (!target) return;
-    const newStatus = !target.purchased;
-    setShoppingList((prev) => prev.map((item) => (item.id === id ? { ...item, purchased: newStatus } : item)));
-
-    try {
-      const lists = await livingService.getShoppingLists(activeWorkspaceId);
-      if (lists && lists.length > 0) {
-        await livingService.toggleShoppingItem(activeWorkspaceId, lists[0].id, id, newStatus);
-      }
-    } catch (err) {
-      console.warn('Toggle shopping item note:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const target = shoppingList.find((item) => item.id === id);
+
+    if (!target) {
+      throw new Error('Shopping item not found.');
+    }
+
+    const lists =
+      await livingService.getShoppingLists(activeWorkspaceId);
+
+    if (!lists.length) {
+      throw new Error('Shopping list not found.');
+    }
+
+    await livingService.toggleShoppingItem(
+      activeWorkspaceId,
+      lists[0].id,
+      id,
+      !target.purchased
+    );
+
+    const updatedItems =
+      await livingService.getShoppingItems(activeWorkspaceId);
+
+    setShoppingList(updatedItems);
   };
 
   const deleteShoppingItem = async (id: string) => {
-    setShoppingList((prev) => prev.filter((i) => i.id !== id));
-    try {
-      const lists = await livingService.getShoppingLists(activeWorkspaceId);
-      if (lists && lists.length > 0) {
-        await livingService.deleteShoppingItem(activeWorkspaceId, lists[0].id, id);
-      }
-    } catch (err) {
-      console.warn('Delete shopping item note:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const lists =
+      await livingService.getShoppingLists(activeWorkspaceId);
+
+    if (!lists.length) {
+      throw new Error('Shopping list not found.');
+    }
+
+    await livingService.deleteShoppingItem(
+      activeWorkspaceId,
+      lists[0].id,
+      id
+    );
+
+    setShoppingList((previous) =>
+      previous.filter((item) => item.id !== id)
+    );
   };
 
-  // Bills
-  const addBill = async (billData: Omit<BillReminder, 'id'>) => {
-    const newBill: BillReminder = { ...billData, id: `bil_${Date.now()}` };
-    setBills((prev) => [...prev, newBill]);
+  // ==================================================
+  // LIVING: BILLS
+  // ==================================================
 
-    try {
-      const created = await livingService.createBill(activeWorkspaceId, {
+  const addBill = async (
+    billData: Omit<BillReminder, 'id'>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
+    }
+
+    const created = await livingService.createBill(
+      activeWorkspaceId,
+      {
         name: billData.title,
         amount: billData.amount,
         dueDate: billData.dueDate,
         isRecurring: billData.frequency === 'Monthly',
-      });
-      setBills((prev) => prev.map((b) => (b.id === newBill.id ? created : b)));
-    } catch (err) {
-      console.warn('Create bill note:', err);
-    }
-    addAuditLog('BILL_REMINDER_ADDED', 'FINANCIAL_RECORD', `Scheduled recurring bill "${newBill.title}"`);
+      }
+    );
+
+    setBills((previous) => [...previous, created]);
   };
 
-  const updateBill = async (id: string, updates: Partial<BillReminder>) => {
-    setBills((prev) => prev.map((b) => (b.id === id ? { ...b, ...updates } : b)));
-    try {
-      const payload: any = {};
-      if (updates.title) payload.name = updates.title;
-      if (updates.amount !== undefined) payload.amount = updates.amount;
-      if (updates.dueDate) payload.dueDate = updates.dueDate;
-      if (updates.status) payload.status = updates.status;
-      await livingService.updateBill(activeWorkspaceId, id, payload);
-    } catch (err) {
-      console.warn('Update bill note:', err);
+  const updateBill = async (
+    id: string,
+    updates: Partial<BillReminder>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('BILL_UPDATED', 'FINANCIAL_RECORD', `Updated bill #${id}`);
+
+    const payload: Record<string, unknown> = {};
+
+    if (updates.title !== undefined) {
+      payload.name = updates.title;
+    }
+
+    if (updates.amount !== undefined) {
+      payload.amount = updates.amount;
+    }
+
+    if (updates.dueDate !== undefined) {
+      payload.dueDate = updates.dueDate;
+    }
+
+    if (updates.status !== undefined) {
+      payload.status = updates.status;
+    }
+
+    const updated = await livingService.updateBill(
+      activeWorkspaceId,
+      id,
+      payload
+    );
+
+    setBills((previous) =>
+      previous.map((bill) =>
+        bill.id === id ? { ...bill, ...updated } : bill
+      )
+    );
   };
 
   const markBillPaid = async (id: string) => {
-    setBills((prev) => prev.map((b) => (b.id === id ? { ...b, status: 'PAID' } : b)));
-    try {
-      await livingService.updateBillStatus(activeWorkspaceId, id, 'PAID');
-    } catch (err) {
-      console.warn('Update bill status note:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('BILL_MARKED_PAID', 'FINANCIAL_RECORD', `Marked bill #${id} as paid`);
+
+    await livingService.updateBillStatus(
+      activeWorkspaceId,
+      id,
+      'PAID'
+    );
+
+    const updatedBills =
+      await livingService.getBills(activeWorkspaceId);
+
+    setBills(updatedBills);
   };
 
   const deleteBill = async (id: string) => {
-    setBills((prev) => prev.filter((b) => b.id !== id));
-    try {
-      await livingService.deleteBill(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete bill note:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    addAuditLog('BILL_DELETED', 'FINANCIAL_RECORD', `Deleted bill #${id}`);
+
+    await livingService.deleteBill(activeWorkspaceId, id);
+
+    setBills((previous) =>
+      previous.filter((bill) => bill.id !== id)
+    );
   };
 
-  // Rules & Living Maintenance
-  const addLivingRule = async (ruleData: Omit<LivingRule, 'id' | 'updatedDate' | 'agreedByCount'>) => {
-    try {
-      const created = await livingService.createRule(activeWorkspaceId, {
+  // ==================================================
+  // LIVING: RULES
+  // ==================================================
+
+  const addLivingRule = async (
+    ruleData: Omit<
+      LivingRule,
+      'id' | 'updatedDate' | 'agreedByCount'
+    >
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
+    }
+
+    const created = await livingService.createRule(
+      activeWorkspaceId,
+      {
         title: ruleData.title,
         description: ruleData.description,
         category: ruleData.category,
-      });
-      setLivingRules((prev) => [created, ...prev]);
-      addAuditLog('COMMUNITY_RULE_CREATED', 'COMMUNITY', `Added new house guideline: "${created.title}"`);
-    } catch (err) {
-      console.warn('Create rule error, fallback:', err);
-      const newRule: LivingRule = {
-        ...ruleData,
-        id: `rul_${Date.now()}`,
-        updatedDate: new Date().toISOString().slice(0, 10),
-        agreedByCount: 1,
-      };
-      setLivingRules((prev) => [newRule, ...prev]);
-    }
+      }
+    );
+
+    setLivingRules((previous) => [created, ...previous]);
   };
 
   const agreeToRule = async (ruleId: string) => {
-    try {
-      const updated = await livingService.acknowledgeRule(activeWorkspaceId, ruleId);
-      setLivingRules((prev) => prev.map((r) => (r.id === ruleId ? updated : r)));
-    } catch (err) {
-      console.warn('Agree to rule error, fallback:', err);
-      setLivingRules((prev) =>
-        prev.map((r) =>
-          r.id === ruleId ? { ...r, agreedByCount: Math.min(r.totalMembers, r.agreedByCount + 1), hasUserAgreed: true } : r
-        )
-      );
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const updated = await livingService.acknowledgeRule(
+      activeWorkspaceId,
+      ruleId
+    );
+
+    setLivingRules((previous) =>
+      previous.map((rule) =>
+        rule.id === ruleId ? updated : rule
+      )
+    );
   };
 
   const deleteLivingRule = async (ruleId: string) => {
-    try {
-      await livingService.deleteRule(activeWorkspaceId, ruleId);
-    } catch (err) {
-      console.warn('Delete rule error:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    setLivingRules((prev) => prev.filter((r) => r.id !== ruleId));
+
+    await livingService.deleteRule(activeWorkspaceId, ruleId);
+
+    setLivingRules((previous) =>
+      previous.filter((rule) => rule.id !== ruleId)
+    );
   };
 
-  const submitLivingMaintenance = async (reqData: Omit<LivingMaintenanceRequest, 'id' | 'dateSubmitted' | 'status'>) => {
-    try {
-      const created = await livingService.createMaintenanceRequest(activeWorkspaceId, {
-        title: reqData.title,
-        category: reqData.category,
-        urgency: reqData.urgency,
-        room: reqData.room,
-        description: reqData.description,
-      });
-      setLivingMaintenance((prev) => [created, ...prev]);
-      addAuditLog('MAINTENANCE_REQUEST_SUBMITTED', 'MAINTENANCE', `Submitted co-living maintenance ticket: "${created.title}"`);
-    } catch (err) {
-      console.warn('Submit maintenance request error, fallback:', err);
-      const newReq: LivingMaintenanceRequest = {
-        ...reqData,
-        id: `lm_${Date.now()}`,
-        dateSubmitted: new Date().toISOString().slice(0, 10),
-        status: 'SUBMITTED',
-      };
-      setLivingMaintenance((prev) => [newReq, ...prev]);
+  // ==================================================
+  // LIVING: MAINTENANCE REQUESTS
+  // ==================================================
+
+  const submitLivingMaintenance = async (
+    requestData: Omit<
+      LivingMaintenanceRequest,
+      'id' | 'dateSubmitted' | 'status'
+    >
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const created =
+      await livingService.createMaintenanceRequest(
+        activeWorkspaceId,
+        {
+          title: requestData.title,
+          category: requestData.category,
+          urgency: requestData.urgency,
+          room: requestData.room,
+          description: requestData.description,
+        }
+      );
+
+    setLivingMaintenance((previous) => [created, ...previous]);
   };
 
-  const updateLivingMaintenanceStatus = async (id: string, status: string) => {
-    try {
-      const updated = await livingService.updateMaintenanceRequest(activeWorkspaceId, id, { status });
-      setLivingMaintenance((prev) => prev.map((m) => (m.id === id ? updated : m)));
-    } catch (err) {
-      console.warn('Update maintenance status error:', err);
-      setLivingMaintenance((prev) => prev.map((m) => (m.id === id ? { ...m, status: status as any } : m)));
+  const updateLivingMaintenanceStatus = async (
+    id: string,
+    status: string
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const updated =
+      await livingService.updateMaintenanceRequest(
+        activeWorkspaceId,
+        id,
+        { status }
+      );
+
+    setLivingMaintenance((previous) =>
+      previous.map((request) =>
+        request.id === id ? updated : request
+      )
+    );
   };
 
   const deleteLivingMaintenance = async (id: string) => {
-    try {
-      await livingService.deleteMaintenanceRequest(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete maintenance error:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    setLivingMaintenance((prev) => prev.filter((m) => m.id !== id));
+
+    await livingService.deleteMaintenanceRequest(
+      activeWorkspaceId,
+      id
+    );
+
+    setLivingMaintenance((previous) =>
+      previous.filter((request) => request.id !== id)
+    );
   };
 
-  const addOnboardingItem = async (itemData: Omit<RoommateOnboardingItem, 'id' | 'checklistStatus'>) => {
-    try {
-      const created = await livingService.createOnboardingItem(activeWorkspaceId, {
+  // ==================================================
+  // LIVING: ONBOARDING
+  // ==================================================
+
+  const addOnboardingItem = async (
+    itemData: Omit<
+      RoommateOnboardingItem,
+      'id' | 'checklistStatus'
+    >
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
+    }
+
+    const created = await livingService.createOnboardingItem(
+      activeWorkspaceId,
+      {
         roommateName: itemData.roommateName,
         email: itemData.email,
         roomOrUnit: itemData.roomOrUnit,
         moveInDate: itemData.moveInDate,
         assignedKeys: itemData.assignedKeys,
         notes: itemData.notes,
-      });
-      setOnboardingItems((prev) => [created, ...prev]);
-      addAuditLog('ROOMMATE_ONBOARDED', 'ACCESS', `Initiated onboarding profile for ${created.roommateName}`);
-    } catch (err) {
-      console.warn('Create onboarding item error, fallback:', err);
-      const newItem: RoommateOnboardingItem = {
-        ...itemData,
-        id: `onb_${Date.now()}`,
-        checklistStatus: 'IN_PROGRESS',
-      };
-      setOnboardingItems((prev) => [newItem, ...prev]);
-    }
+      }
+    );
+
+    setOnboardingItems((previous) => [created, ...previous]);
   };
 
   const toggleOnboardingStatus = async (id: string) => {
-    try {
-      const updated = await livingService.toggleOnboardingItem(activeWorkspaceId, id);
-      setOnboardingItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
-    } catch (err) {
-      console.warn('Toggle onboarding error, fallback:', err);
-      setOnboardingItems((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          const newStatus = item.checklistStatus === 'COMPLETED' ? 'IN_PROGRESS' : 'COMPLETED';
-          return { ...item, checklistStatus: newStatus };
-        })
-      );
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const updated = await livingService.toggleOnboardingItem(
+      activeWorkspaceId,
+      id
+    );
+
+    setOnboardingItems((previous) =>
+      previous.map((item) =>
+        item.id === id ? updated : item
+      )
+    );
   };
 
   const deleteOnboardingItem = async (id: string) => {
-    try {
-      await livingService.deleteOnboardingItem(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete onboarding item error:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    setOnboardingItems((prev) => prev.filter((i) => i.id !== id));
+
+    await livingService.deleteOnboardingItem(
+      activeWorkspaceId,
+      id
+    );
+
+    setOnboardingItems((previous) =>
+      previous.filter((item) => item.id !== id)
+    );
   };
 
-  const addGuest = async (guestData: Omit<GuestEntry, 'id'>) => {
-    try {
-      const created = await livingService.createGuest(activeWorkspaceId, guestData);
-      setGuests((prev) => [created, ...prev]);
-    } catch (err) {
-      console.warn('Create guest error:', err);
-      const localGuest: GuestEntry = { ...guestData, id: `gst_${Date.now()}` };
-      setGuests((prev) => [localGuest, ...prev]);
+  // ==================================================
+  // LIVING: GUESTS
+  // ==================================================
+
+  const addGuest = async (
+    guestData: Omit<GuestEntry, 'id'>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const created = await livingService.createGuest(
+      activeWorkspaceId,
+      guestData
+    );
+
+    setGuests((previous) => [created, ...previous]);
   };
 
-  const updateGuest = async (id: string, updates: Partial<GuestEntry>) => {
-    try {
-      const updated = await livingService.updateGuest(activeWorkspaceId, id, updates);
-      setGuests((prev) => prev.map((g) => (g.id === id ? updated : g)));
-    } catch (err) {
-      console.warn('Update guest error:', err);
-      setGuests((prev) => prev.map((g) => (g.id === id ? { ...g, ...updates } : g)));
+  const updateGuest = async (
+    id: string,
+    updates: Partial<GuestEntry>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const updated = await livingService.updateGuest(
+      activeWorkspaceId,
+      id,
+      updates
+    );
+
+    setGuests((previous) =>
+      previous.map((guest) =>
+        guest.id === id ? updated : guest
+      )
+    );
   };
 
   const deleteGuest = async (id: string) => {
-    try {
-      await livingService.deleteGuest(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete guest error:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    setGuests((prev) => prev.filter((g) => g.id !== id));
+
+    await livingService.deleteGuest(activeWorkspaceId, id);
+
+    setGuests((previous) =>
+      previous.filter((guest) => guest.id !== id)
+    );
   };
 
-  const addFacility = async (facData: any) => {
-    try {
-      const created = await livingService.createFacility(activeWorkspaceId, facData);
-      setFacilities((prev) => [...prev, created]);
-    } catch (err) {
-      console.warn('Create facility error:', err);
+  // ==================================================
+  // LIVING: FACILITIES
+  // ==================================================
+
+  const addFacility = async (facilityData: any) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const created = await livingService.createFacility(
+      activeWorkspaceId,
+      facilityData
+    );
+
+    setFacilities((previous) => [...previous, created]);
   };
 
-  const updateFacility = async (id: string, updates: Partial<SharedFacility>) => {
-    try {
-      const updated = await livingService.updateFacility(activeWorkspaceId, id, updates);
-      setFacilities((prev) => prev.map((f) => (f.id === id ? updated : f)));
-    } catch (err) {
-      console.warn('Update facility error:', err);
+  const updateFacility = async (
+    id: string,
+    updates: Partial<SharedFacility>
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    const updated = await livingService.updateFacility(
+      activeWorkspaceId,
+      id,
+      updates
+    );
+
+    setFacilities((previous) =>
+      previous.map((facility) =>
+        facility.id === id ? updated : facility
+      )
+    );
   };
 
   const deleteFacility = async (id: string) => {
-    try {
-      await livingService.deleteFacility(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete facility error:', err);
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-    setFacilities((prev) => prev.filter((f) => f.id !== id));
+
+    await livingService.deleteFacility(activeWorkspaceId, id);
+
+    setFacilities((previous) =>
+      previous.filter((facility) => facility.id !== id)
+    );
   };
 
-  const recordInspection = async (facilityId: string, data: { status: string; notes?: string }) => {
-    try {
-      await livingService.recordInspection(activeWorkspaceId, facilityId, data);
-      const facs = await livingService.getFacilities(activeWorkspaceId);
-      setFacilities(facs);
-    } catch (err) {
-      console.warn('Record inspection error:', err);
+  const recordInspection = async (
+    facilityId: string,
+    data: { status: string; notes?: string }
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
+
+    await livingService.recordInspection(
+      activeWorkspaceId,
+      facilityId,
+      data
+    );
+
+    const updatedFacilities =
+      await livingService.getFacilities(activeWorkspaceId);
+
+    setFacilities(updatedFacilities);
   };
 
-  const reportFacilityIssue = async (facilityId: string, data: { title: string; description: string }) => {
-    try {
-      await livingService.reportFacilityIssue(activeWorkspaceId, facilityId, data);
-      const facs = await livingService.getFacilities(activeWorkspaceId);
-      setFacilities(facs);
-    } catch (err) {
-      console.warn('Report issue error:', err);
+  const reportFacilityIssue = async (
+    facilityId: string,
+    data: { title: string; description: string }
+  ) => {
+    if (!activeWorkspaceId) {
+      throw new Error('No active workspace selected.');
     }
-  };
 
-  const createReservation = async (facilityId: string, data: { title: string; startTime: string; endTime: string; notes?: string }) => {
-    const created = await livingService.createReservation(activeWorkspaceId, facilityId, data);
+    await livingService.reportFacilityIssue(
+      activeWorkspaceId,
+      facilityId,
+      data
+    );
+
+    const updatedFacilities =
+      await livingService.getFacilities(activeWorkspaceId);
+
+    setFacilities(updatedFacilities);
+  };
+  // ======================================================
+  // LIVING — FACILITY RESERVATIONS
+  // ======================================================
+
+  const createReservation = async (
+    facilityId: string,
+    data: {
+      title: string;
+      startTime: string;
+      endTime: string;
+      notes?: string;
+    }
+  ): Promise<void> => {
+    const created = await livingService.createReservation(
+      activeWorkspaceId,
+      facilityId,
+      data
+    );
+
     setReservations((prev) => [created, ...prev]);
-    const facs = await livingService.getFacilities(activeWorkspaceId);
-    setFacilities(facs);
+
+    const updatedFacilities = await livingService.getFacilities(
+      activeWorkspaceId
+    );
+    setFacilities(updatedFacilities);
   };
 
-  const cancelReservation = async (facilityId: string, reservationId: string) => {
-    try {
-      await livingService.deleteReservation(activeWorkspaceId, facilityId, reservationId);
-      setReservations((prev) => prev.filter((r) => r.id !== reservationId));
-    } catch (err) {
-      console.warn('Cancel reservation error:', err);
+  const cancelReservation = async (
+    facilityId: string,
+    reservationId: string
+  ): Promise<void> => {
+    await livingService.deleteReservation(
+      activeWorkspaceId,
+      facilityId,
+      reservationId
+    );
+
+    setReservations((prev) =>
+      prev.filter((reservation) => reservation.id !== reservationId)
+    );
+  };
+
+  // ======================================================
+  // LIVING — CALENDAR
+  // ======================================================
+
+  const addCalendarEvent = async (data: {
+    title: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+    location?: string;
+  }): Promise<void> => {
+    const created = await livingService.createCalendarEvent(
+      activeWorkspaceId,
+      data
+    );
+
+    if (!created.startDate) {
+      throw new Error('The created calendar event has no start date.');
     }
+
+    setCalendarEvents((prev) => [
+      {
+        id: created.id,
+        title: created.title,
+        date: created.startDate.slice(0, 10),
+        time: created.startDate.slice(11, 16),
+        type: 'COMMUNITY',
+        location: created.location ?? '',
+        organizer: created.creator?.fullName ?? '',
+        description: created.description ?? '',
+        requiredAttendance: false,
+      },
+      ...prev,
+    ]);
   };
 
-  const addCalendarEvent = async (data: { title: string; startDate: string; endDate: string; description?: string; location?: string }) => {
-    try {
-      const created = await livingService.createCalendarEvent(activeWorkspaceId, data);
-      setCalendarEvents((prev) => [
-        {
-          id: created.id,
-          title: created.title,
-          date: created.startDate ? created.startDate.slice(0, 10) : '2026-11-20',
-          time: created.startDate ? created.startDate.slice(11, 16) : '10:00',
-          type: 'COMMUNITY',
-          location: created.location || 'Household',
-          organizer: created.creator?.fullName || 'Roommate',
-          description: created.description || '',
-          requiredAttendance: false,
-        },
-        ...prev,
-      ]);
-    } catch (err) {
-      console.warn('Create calendar event error:', err);
-    }
+  const deleteCalendarEvent = async (id: string): Promise<void> => {
+    await livingService.deleteCalendarEvent(activeWorkspaceId, id);
+
+    setCalendarEvents((prev) =>
+      prev.filter((event) => event.id !== id)
+    );
   };
 
-  const deleteCalendarEvent = async (id: string) => {
-    try {
-      await livingService.deleteCalendarEvent(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Delete calendar event error:', err);
-    }
-    setCalendarEvents((prev) => prev.filter((e) => e.id !== id));
+  const updateCalendarEvent = async (
+    id: string,
+    updates: any
+  ): Promise<void> => {
+    await livingService.updateCalendarEvent(
+      activeWorkspaceId,
+      id,
+      updates
+    );
+
+    setCalendarEvents((prev) =>
+      prev.map((event) =>
+        event.id === id ? { ...event, ...updates } : event
+      )
+    );
   };
 
-  const updateCalendarEvent = async (id: string, updates: any) => {
-    setCalendarEvents((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
-    try {
-      await livingService.updateCalendarEvent(activeWorkspaceId, id, updates);
-    } catch (err) {
-      console.warn('Update calendar event note:', err);
-    }
-    addAuditLog('CALENDAR_EVENT_UPDATED', 'CALENDAR', `Updated calendar event #${id}`);
+  // ======================================================
+  // BUILDINGS — UNITS
+  // ======================================================
+
+  const addUnit = async (unitData: Omit<Unit, 'id'>): Promise<void> => {
+    const created = await buildingsService.createUnit(activeWorkspaceId, {
+      unitNumber: unitData.unitNumber,
+      floor: unitData.floor,
+      squareMeters: Number(unitData.areaSqFt),
+    });
+
+    setUnits((prev) => [...prev, created]);
   };
 
-  // Buildings Units
-  const addUnit = async (unitData: Omit<Unit, 'id'>) => {
-    const tempId = `unt_${Date.now()}`;
-    const newUnit: Unit = { ...unitData, id: tempId };
-    setUnits((prev) => [...prev, newUnit]);
-
-    try {
-      const created = await buildingsService.createUnit(activeWorkspaceId, {
-        unitNumber: unitData.unitNumber,
-        floor: unitData.floor,
-        squareMeters: unitData.areaSqFt,
-      });
-      setUnits((prev) => prev.map((u) => (u.id === tempId ? created : u)));
-    } catch (err) {
-      console.warn('Add unit note:', err);
-    }
-    addAuditLog('BUILDING_UNIT_ADDED', 'SYSTEM', `Configured unit #${newUnit.unitNumber} in building`);
-  };
-
-  const updateUnit = async (unitId: string, updates: Partial<Unit>) => {
-    setUnits((prev) => prev.map((u) => (u.id === unitId ? { ...u, ...updates } : u)));
-    try {
-      await buildingsService.updateUnit(activeWorkspaceId, unitId, {
+  const updateUnit = async (
+    unitId: string,
+    updates: Partial<Unit>
+  ): Promise<void> => {
+    await buildingsService.updateUnit(
+      activeWorkspaceId,
+      unitId,
+      {
         number: updates.unitNumber,
         floor: updates.floor,
         area: updates.areaSqFt,
-        type: updates.type,
-      });
-    } catch (err) {
-      console.warn('Update unit note:', err);
-    }
-    addAuditLog('BUILDING_UNIT_UPDATED', 'SYSTEM', `Updated unit #${unitId}`);
+      }
+    );
+
+    setUnits(await buildingsService.getUnits(activeWorkspaceId));
   };
 
-  const deleteUnit = async (unitId: string) => {
-    setUnits((prev) => prev.filter((u) => u.id !== unitId));
-    try {
-      await buildingsService.deleteUnit(activeWorkspaceId, unitId);
-    } catch (err) {
-      console.warn('Delete unit note:', err);
-    }
-    addAuditLog('BUILDING_UNIT_DELETED', 'SYSTEM', `Deleted unit #${unitId}`);
+  const deleteUnit = async (unitId: string): Promise<void> => {
+    await buildingsService.deleteUnit(activeWorkspaceId, unitId);
+
+    setUnits((prev) =>
+      prev.filter((unit) => unit.id !== unitId)
+    );
   };
 
-  const assignOwnership = async (unitId: string, data: { ownerId: string; ownershipShare: number; startDate?: string }) => {
+  const assignOwnership = async (
+    unitId: string,
+    data: {
+      ownerId: string;
+      ownershipShare: number;
+      startDate?: string;
+    }
+  ): Promise<void> => {
     await buildingsService.assignOwnership(activeWorkspaceId, unitId, {
       userId: data.ownerId,
       ownershipPercentage: data.ownershipShare,
       startDate: data.startDate,
     });
-    const updatedUnits = await buildingsService.getUnits(activeWorkspaceId);
+
+    const updatedUnits = await buildingsService.getUnits(
+      activeWorkspaceId
+    );
+
     setUnits(updatedUnits);
-    addAuditLog('UNIT_OWNERSHIP_ASSIGNED', 'ACCESS', `Assigned ownership of unit #${unitId} to user #${data.ownerId}`);
   };
 
-  const assignResidency = async (unitId: string, data: { residentId: string; startDate?: string; isPrimary?: boolean }) => {
+  const assignResidency = async (
+    unitId: string,
+    data: {
+      residentId: string;
+      startDate?: string;
+      isPrimary?: boolean;
+    }
+  ): Promise<void> => {
     await buildingsService.assignResidency(activeWorkspaceId, unitId, {
       userId: data.residentId,
       startDate: data.startDate,
       isPrimary: data.isPrimary,
     });
-    const updatedUnits = await buildingsService.getUnits(activeWorkspaceId);
-    setUnits(updatedUnits);
-    addAuditLog('UNIT_RESIDENCY_ASSIGNED', 'ACCESS', `Assigned residency for unit #${unitId} to user #${data.residentId}`);
-  };
 
-  const addBuildingExpense = async (expense: Omit<BuildingExpense, 'id' | 'createdAt'> & { allocationMethod?: 'AREA_PRORATA' | 'EQUAL'; dueDate?: string }) => {
-    const created = await buildingsService.createExpense(activeWorkspaceId, {
-      title: expense.title,
-      amount: expense.amount,
-      category: expense.category,
-      description: expense.description,
-      expenseDate: expense.expenseDate,
-      allocationMethod: expense.allocationMethod,
-      dueDate: expense.dueDate,
-    });
-    setBuildingExpenses((prev) => [created, ...prev]);
-    const updatedConts = await buildingsService.getContributions(activeWorkspaceId);
-    setContributions(updatedConts);
-    addAuditLog('BUILDING_EXPENSE_CREATED', 'FINANCIAL_RECORD', `Created building expense "${expense.title}" of amount ${expense.amount}`);
-  };
-
-  const updateBuildingExpense = async (id: string, updates: Partial<BuildingExpense>) => {
-    await buildingsService.updateExpense(activeWorkspaceId, id, updates);
-    setBuildingExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
-    addAuditLog('BUILDING_EXPENSE_UPDATED', 'FINANCIAL_RECORD', `Updated building expense #${id}`);
-  };
-
-  const deleteBuildingExpense = async (id: string) => {
-    await buildingsService.deleteExpense(activeWorkspaceId, id);
-    setBuildingExpenses((prev) => prev.filter((e) => e.id !== id));
-    const updatedConts = await buildingsService.getContributions(activeWorkspaceId);
-    setContributions(updatedConts);
-    addAuditLog('BUILDING_EXPENSE_DELETED', 'FINANCIAL_RECORD', `Deleted building expense #${id}`);
-  };
-
-  const recordPayment = async (contributionId: string, paymentData: { amount: number; paymentMethod: string; paidDate?: string; referenceNumber?: string; notes?: string }) => {
-    const p = await buildingsService.recordPayment(activeWorkspaceId, contributionId, {
-      amount: paymentData.amount,
-      method: paymentData.paymentMethod,
-      paymentDate: paymentData.paidDate,
-    });
-    setPayments((prev) => [p, ...prev]);
-    const [updatedConts, updatedExps] = await Promise.all([
-      buildingsService.getContributions(activeWorkspaceId).catch(() => []),
-      buildingsService.getExpenses(activeWorkspaceId).catch(() => []),
-    ]);
-    if (updatedConts.length) setContributions(updatedConts);
-    if (updatedExps.length) setBuildingExpenses(updatedExps);
-    addAuditLog('BUILDING_PAYMENT_RECORDED', 'FINANCIAL_RECORD', `Recorded payment of ${paymentData.amount} for contribution #${contributionId}`);
-  };
-
-  const recordContributionPaid = async (id: string) => {
-    setContributions((prev) =>
-      prev.map((c) =>
-        c.id === id
-          ? { ...c, status: 'RECORDED_PAID', recordedDate: new Date().toISOString().slice(0, 10) }
-          : c
-      )
+    const updatedUnits = await buildingsService.getUnits(
+      activeWorkspaceId
     );
 
-    try {
-      await buildingsService.recordContributionPaid(activeWorkspaceId, id);
-    } catch (err) {
-      console.warn('Record contribution paid note:', err);
-    }
-    addAuditLog('COMMON_CONTRIBUTION_RECORDED', 'FINANCIAL_RECORD', `Recorded payment for contribution #${id}`);
+    setUnits(updatedUnits);
   };
 
-  // Building Tickets
-  const addTicket = async (tktData: Omit<BuildingMaintenanceTicket, 'id' | 'ticketNumber' | 'createdAt'>) => {
-    const tempId = `tkt_${Date.now()}`;
-    const newTkt: BuildingMaintenanceTicket = {
-      ...tktData,
-      id: tempId,
-      ticketNumber: `TKT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
-      createdAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
-    };
-    setTickets((prev) => [newTkt, ...prev]);
+  // ======================================================
+  // BUILDINGS — EXPENSES
+  // ======================================================
 
-    try {
-      const created = await buildingsService.createTicket(activeWorkspaceId, {
-        title: tktData.title,
-        description: tktData.description,
-        priority: tktData.priority,
-        category: 'GENERAL',
-      });
-      setTickets((prev) => prev.map((t) => (t.id === tempId ? created : t)));
-    } catch (err) {
-      console.warn('Add building ticket note:', err);
+  const addBuildingExpense = async (
+    expense: Omit<BuildingExpense, 'id' | 'createdAt'> & {
+      allocationMethod?: 'AREA_PRORATA' | 'EQUAL';
+      dueDate?: string;
     }
-    addAuditLog('BUILDING_TICKET_CREATED', 'MAINTENANCE', `Created building dispatch ticket ${newTkt.ticketNumber}`);
+  ): Promise<void> => {
+    const created = await buildingsService.createExpense(
+      activeWorkspaceId,
+      {
+        title: expense.title,
+        amount: expense.amount,
+        category: expense.category,
+        description: expense.description,
+        expenseDate: expense.expenseDate,
+        allocationMethod: expense.allocationMethod,
+        dueDate: expense.dueDate,
+      }
+    );
+
+    setBuildingExpenses((prev) => [created, ...prev]);
+
+    const updatedContributions =
+      await buildingsService.getContributions(activeWorkspaceId);
+
+    setContributions(updatedContributions);
   };
 
-  const updateTicketStatus = async (id: string, status: BuildingMaintenanceTicket['status']) => {
-    setTickets((prev) => prev.map((t) => (t.id === id ? { ...t, status } : t)));
-    try {
-      await buildingsService.updateTicketStatus(activeWorkspaceId, id, status);
-    } catch (err) {
-      console.warn('Update ticket status note:', err);
-    }
-    addAuditLog('BUILDING_TICKET_UPDATED', 'MAINTENANCE', `Changed ticket #${id} status to ${status}`);
+  const updateBuildingExpense = async (
+    id: string,
+    updates: Partial<BuildingExpense>
+  ): Promise<void> => {
+    await buildingsService.updateExpense(
+      activeWorkspaceId,
+      id,
+      updates
+    );
+
+    setBuildingExpenses(await buildingsService.getExpenses(activeWorkspaceId));
   };
 
-  const reviewMaintenanceRequest = async (id: string, decision: 'APPROVED' | 'REJECTED', notes?: string) => {
+  const deleteBuildingExpense = async (id: string): Promise<void> => {
+    await buildingsService.deleteExpense(activeWorkspaceId, id);
+
+    setBuildingExpenses((prev) =>
+      prev.filter((expense) => expense.id !== id)
+    );
+
+    const updatedContributions =
+      await buildingsService.getContributions(activeWorkspaceId);
+
+    setContributions(updatedContributions);
+  };
+
+  // ======================================================
+  // BUILDINGS — CONTRIBUTIONS & PAYMENTS
+  // ======================================================
+
+  const recordPayment = async (
+    contributionId: string,
+    paymentData: {
+      amount: number;
+      paymentMethod: string;
+      paidDate?: string;
+      referenceNumber?: string;
+      notes?: string;
+    }
+  ): Promise<void> => {
+    const createdPayment = await buildingsService.recordPayment(
+      activeWorkspaceId,
+      contributionId,
+      {
+        amount: paymentData.amount,
+        method: paymentData.paymentMethod,
+        paymentDate: paymentData.paidDate,
+      }
+    );
+
+    setPayments((prev) => [createdPayment, ...prev]);
+
+    const [updatedContributions, updatedExpenses] = await Promise.all([
+      buildingsService.getContributions(activeWorkspaceId),
+      buildingsService.getExpenses(activeWorkspaceId),
+    ]);
+
+    setContributions(updatedContributions);
+    setBuildingExpenses(updatedExpenses);
+  };
+
+  const recordContributionPaid = async (id: string): Promise<void> => {
+    throw new Error(`Recording a payment requires amount, date, and method. Use the payment form for contribution ${id}.`);
+  };
+
+  // ======================================================
+  // BUILDINGS — MAINTENANCE TICKETS
+  // ======================================================
+
+  const addTicket = async (
+    ticketData: Omit<
+      BuildingMaintenanceTicket,
+      'id' | 'ticketNumber' | 'createdAt'
+    > & { category: string; apartmentId?: string }
+  ): Promise<void> => {
+    const created = await buildingsService.createTicket(
+      activeWorkspaceId,
+      {
+        title: ticketData.title,
+        description: ticketData.description,
+        priority: ticketData.priority,
+        category: ticketData.category,
+        apartmentId: ticketData.apartmentId,
+      }
+    );
+
+    setTickets((prev) => [created, ...prev]);
+  };
+
+  const updateTicketStatus = async (
+    id: string,
+    status: BuildingMaintenanceTicket['status']
+  ): Promise<void> => {
+    await buildingsService.updateTicketStatus(
+      activeWorkspaceId,
+      id,
+      status
+    );
+
+    const updatedTickets =
+      await buildingsService.getTickets(activeWorkspaceId);
+
+    setTickets(updatedTickets);
+  };
+
+  const reviewMaintenanceRequest = async (
+    id: string,
+    decision: 'APPROVED' | 'REJECTED',
+    notes?: string
+  ): Promise<void> => {
     await buildingsService.reviewRequest(activeWorkspaceId, id, {
       status: decision === 'APPROVED' ? 'ACCEPTED' : 'REJECTED',
       rejectionReason: notes,
     });
-    const updatedTickets = await buildingsService.getTickets(activeWorkspaceId);
+
+    const updatedTickets =
+      await buildingsService.getTickets(activeWorkspaceId);
+
     setTickets(updatedTickets);
-    addAuditLog('MAINTENANCE_REQUEST_REVIEWED', 'MAINTENANCE', `Reviewed ticket #${id}: ${decision}`);
   };
 
-  const createServiceProvider = async (providerData: { name: string; contactPerson: string; phone: string; email: string; category?: string; hourlyRate?: number }) => {
-    try {
-      const created = await buildingsService.createServiceProvider(activeWorkspaceId, {
+  // ======================================================
+  // BUILDINGS — SERVICE PROVIDERS
+  // ======================================================
+
+  const createServiceProvider = async (providerData: {
+    name: string;
+    contactPerson: string;
+    phone: string;
+    email: string;
+    category?: string;
+    hourlyRate?: number;
+  }): Promise<void> => {
+    await buildingsService.createServiceProvider(
+      activeWorkspaceId,
+      {
         companyName: providerData.name,
         contactName: providerData.contactPerson,
         phone: providerData.phone,
         email: providerData.email,
         category: providerData.category,
-      });
-      const newProvider: ServiceProvider = {
-        id: created.id,
-        name: created.companyName || providerData.name,
-        category: (providerData.category || 'Maintenance') as any,
-        contactPerson: created.contactName || providerData.contactPerson,
-        phone: created.phone || providerData.phone,
-        email: created.email || providerData.email,
-        rating: 5.0,
-        activeContracts: 1,
-        complianceVerified: true,
-        hourlyRate: providerData.hourlyRate || 75,
-        status: 'AVAILABLE',
-      };
-      setProviders((prev) => [newProvider, ...prev]);
-    } catch {
-      const fallbackProvider: ServiceProvider = {
-        id: `sp_${Date.now()}`,
-        name: providerData.name,
-        category: (providerData.category || 'Maintenance') as any,
-        contactPerson: providerData.contactPerson,
-        phone: providerData.phone,
-        email: providerData.email,
-        rating: 5.0,
-        activeContracts: 1,
-        complianceVerified: true,
-        hourlyRate: providerData.hourlyRate || 75,
-        status: 'AVAILABLE',
-      };
-      setProviders((prev) => [fallbackProvider, ...prev]);
-    }
-    addAuditLog('SERVICE_PROVIDER_CREATED', 'MAINTENANCE', `Registered service contractor: ${providerData.name}`);
+      }
+    );
+
+    const updatedProviders =
+      await buildingsService.getProviders(activeWorkspaceId);
+
+    setProviders(updatedProviders);
   };
 
-  const updateServiceProvider = async (id: string, updates: Partial<{ name: string; contactPerson: string; phone: string; email: string; category?: string; hourlyRate?: number }>) => {
-    try {
-      await buildingsService.updateServiceProvider(activeWorkspaceId, id, {
+  const updateServiceProvider = async (
+    id: string,
+    updates: Partial<{
+      name: string;
+      contactPerson: string;
+      phone: string;
+      email: string;
+      category?: string;
+      hourlyRate?: number;
+    }>
+  ): Promise<void> => {
+    await buildingsService.updateServiceProvider(
+      activeWorkspaceId,
+      id,
+      {
         companyName: updates.name,
         contactName: updates.contactPerson,
         phone: updates.phone,
         email: updates.email,
         category: updates.category,
-      });
-    } catch {
-      // safe fallback
+      }
+    );
+
+    const updatedProviders =
+      await buildingsService.getProviders(activeWorkspaceId);
+
+    setProviders(updatedProviders);
+  };
+
+  const deleteServiceProvider = async (id: string): Promise<void> => {
+    await buildingsService.deleteServiceProvider(
+      activeWorkspaceId,
+      id
+    );
+
+    setProviders((prev) =>
+      prev.filter((provider) => provider.id !== id)
+    );
+  };
+
+  // ======================================================
+  // BUILDINGS — INTERVENTIONS
+  // ======================================================
+
+  const createIntervention = async (data: {
+    maintenanceRequestId: string;
+    serviceProviderId: string;
+    instructions: string;
+    plannedDate?: string;
+  }): Promise<void> => {
+    await buildingsService.createIntervention(
+      activeWorkspaceId,
+      {
+        maintenanceRequestId: data.maintenanceRequestId,
+        serviceProviderId: data.serviceProviderId,
+        instructions: data.instructions,
+        plannedDate: data.plannedDate,
+      }
+    );
+
+    if (hasInterventionReadAccess) {
+      const updatedInterventions = await buildingsService.getInterventions(activeWorkspaceId);
+      setInterventions(updatedInterventions);
     }
-    setProviders((prev) => prev.map((p) => p.id === id ? { ...p, ...updates } : p));
-    addAuditLog('SERVICE_PROVIDER_UPDATED', 'MAINTENANCE', `Updated service contractor #${id}`);
   };
 
-  const deleteServiceProvider = async (id: string) => {
-    try {
-      await buildingsService.deleteServiceProvider(activeWorkspaceId, id);
-    } catch {
-      // safe fallback
+  const updateIntervention = async (
+    id: string,
+    updates: Partial<Intervention>
+  ): Promise<void> => {
+    await buildingsService.updateIntervention(
+      activeWorkspaceId,
+      id,
+      updates
+    );
+
+    if (hasInterventionReadAccess) {
+      const updatedInterventions = await buildingsService.getInterventions(activeWorkspaceId);
+      setInterventions(updatedInterventions);
     }
-    setProviders((prev) => prev.filter((p) => p.id !== id));
-    addAuditLog('SERVICE_PROVIDER_DELETED', 'MAINTENANCE', `Removed service contractor #${id}`);
   };
 
-  const createIntervention = async (data: { maintenanceRequestId: string; serviceProviderId: string; instructions: string; plannedDate?: string }) => {
-    const created = await buildingsService.createIntervention(activeWorkspaceId, {
-      maintenanceRequestId: data.maintenanceRequestId,
-      serviceProviderId: data.serviceProviderId,
-      instructions: data.instructions,
-      plannedDate: data.plannedDate,
-    });
-    const ints = await buildingsService.getInterventions(activeWorkspaceId);
-    setInterventions(ints.length ? ints : (prev) => [created, ...prev]);
-    addAuditLog('INTERVENTION_CREATED', 'MAINTENANCE', `Created intervention for request #${data.maintenanceRequestId}`);
-  };
+  // ======================================================
+  // BUILDINGS — DOCUMENTS
+  // ======================================================
 
-  const updateIntervention = async (id: string, updates: Partial<Intervention>) => {
-    const updated = await buildingsService.updateIntervention(activeWorkspaceId, id, updates);
-    setInterventions((prev) => prev.map((i) => (i.id === id ? { ...i, ...updated } : i)));
-    addAuditLog('INTERVENTION_UPDATED', 'MAINTENANCE', `Updated intervention #${id}`);
-  };
-
-  // Documents
-  const uploadDocument = async (docData: Omit<BuildingDocument, 'id' | 'uploadDate'> & { _file?: File }) => {
-    const tempId = `doc_${Date.now()}`;
-    const newDoc: BuildingDocument = {
-      ...docData,
-      id: tempId,
-      uploadDate: new Date().toISOString().slice(0, 10),
-    };
-    setDocuments((prev) => [newDoc, ...prev]);
-
-    try {
-      const created = await buildingsService.uploadDocumentFile(activeWorkspaceId, {
+  const uploadDocument = async (
+    docData: Omit<BuildingDocument, 'id' | 'uploadDate'> & {
+      _file?: File;
+    }
+  ): Promise<void> => {
+    const created = await buildingsService.uploadDocumentFile(
+      activeWorkspaceId,
+      {
         file: docData._file,
         name: docData.name,
         category: docData.category,
-      });
-      setDocuments((prev) => prev.map((d) => (d.id === tempId ? created : d)));
-      addAuditLog('DOCUMENT_UPLOADED', 'SYSTEM', `Stored document "${created.name}" into ${created.category}`);
-    } catch (err: any) {
-      // Remove optimistic entry on failure
-      setDocuments((prev) => prev.filter((d) => d.id !== tempId));
-      console.error('Upload document failed:', err);
-      throw err;
-    }
+      }
+    );
+
+    setDocuments((prev) => [created, ...prev]);
   };
 
-  const deleteDocument = async (id: string) => {
-    try {
-      await buildingsService.deleteDocument(activeWorkspaceId, id);
-      setDocuments((prev) => prev.filter((d) => d.id !== id));
-      addAuditLog('DOCUMENT_DELETED', 'SYSTEM', `Deleted document #${id}`);
-    } catch (err: any) {
-      console.error('Delete document failed:', err);
-      throw err;
-    }
+  const deleteDocument = async (id: string): Promise<void> => {
+    await buildingsService.deleteDocument(activeWorkspaceId, id);
+
+    setDocuments((prev) =>
+      prev.filter((document) => document.id !== id)
+    );
   };
 
-  // Announcements
-  const addAnnouncement = async (ancData: Omit<Announcement, 'id' | 'date' | 'acknowledgedCount'>) => {
-    const tempId = `anc_${Date.now()}`;
-    const newAnc: Announcement = {
-      ...ancData,
-      id: tempId,
-      date: new Date().toISOString().slice(0, 10),
-      acknowledgedCount: 1,
-    };
-    setAnnouncements((prev) => [newAnc, ...prev]);
+  // ======================================================
+  // BUILDINGS — ANNOUNCEMENTS
+  // ======================================================
 
-    try {
-      const created = await buildingsService.addAnnouncement(activeWorkspaceId, {
-        title: ancData.title,
-        content: ancData.content,
-      });
-      setAnnouncements((prev) => prev.map((a) => (a.id === tempId ? created : a)));
-    } catch (err) {
-      console.warn('Create announcement note:', err);
-    }
-    addAuditLog('COMMUNITY_ANNOUNCEMENT_POSTED', 'COMMUNITY', `Published announcement: "${newAnc.title}"`);
+  const addAnnouncement = async (
+    announcementData: Omit<
+      Announcement,
+      'id' | 'date' | 'acknowledgedCount'
+    >
+  ): Promise<void> => {
+    const created = await buildingsService.addAnnouncement(
+      activeWorkspaceId,
+      {
+        title: announcementData.title,
+        content: announcementData.content,
+        category: announcementData.category ?? undefined,
+        targetAudience: announcementData.targetAudience ?? undefined,
+        pinned: announcementData.pinned ?? undefined,
+      }
+    );
+
+    setAnnouncements((prev) => [created, ...prev]);
   };
 
-  const updateAnnouncement = async (id: string, updates: Partial<Announcement>) => {
-    await buildingsService.updateAnnouncement(activeWorkspaceId, id, updates);
-    setAnnouncements((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
-    addAuditLog('ANNOUNCEMENT_UPDATED', 'COMMUNITY', `Updated announcement #${id}`);
+  const updateAnnouncement = async (
+    id: string,
+    updates: Partial<Announcement>
+  ): Promise<void> => {
+    await buildingsService.updateAnnouncement(
+      activeWorkspaceId,
+      id,
+      updates
+    );
+
+    const updatedAnnouncements =
+      await buildingsService.getAnnouncements(activeWorkspaceId);
+
+    setAnnouncements(updatedAnnouncements);
   };
 
-  const deleteAnnouncement = async (id: string) => {
-    await buildingsService.deleteAnnouncement(activeWorkspaceId, id);
-    setAnnouncements((prev) => prev.filter((a) => a.id !== id));
-    addAuditLog('ANNOUNCEMENT_DELETED', 'COMMUNITY', `Deleted announcement #${id}`);
-  };
+  const deleteAnnouncement = async (id: string): Promise<void> => {
+    await buildingsService.deleteAnnouncement(
+      activeWorkspaceId,
+      id
+    );
 
-  const acknowledgeAnnouncement = (id: string) => {
     setAnnouncements((prev) =>
-      prev.map((a) =>
-        a.id === id ? { ...a, acknowledgedCount: Math.min(a.totalRecipients, a.acknowledgedCount + 1) } : a
+      prev.filter((announcement) => announcement.id !== id)
+    );
+  };
+
+  // Requires a backend acknowledgement endpoint.
+  const acknowledgeAnnouncement = (_id: string): never => {
+    throw new Error(
+      'Announcement acknowledgement is not connected to a backend endpoint yet.'
+    );
+  };
+
+  // ======================================================
+  // BUILDINGS — MEETINGS & VOTING
+  // ======================================================
+
+  const castVote = async (
+    meetingId: string,
+    agendaItemId: string,
+    vote: 'FOR' | 'AGAINST' | 'ABSTAIN'
+  ): Promise<void> => {
+    await buildingsService.castVote(
+      activeWorkspaceId,
+      agendaItemId,
+      vote
+    );
+
+    const updatedMeetings = await buildingsService.getMeetings(
+      activeWorkspaceId,
+      currentUser?.id
+    );
+
+    setMeetings(updatedMeetings);
+  };
+
+  // ======================================================
+  // INTELLIGENCE — APPROVAL WORKFLOW
+  // ======================================================
+
+  // These operations must be implemented by the backend.
+  // Do not change proposal status locally without server confirmation.
+
+  const approveAction = (_actionId: string): never => {
+    throw new Error(
+      'Action approval is not connected to a backend endpoint yet.'
+    );
+  };
+
+  const executeAction = async (actionId: string): Promise<void> => {
+    const action = proposedActions.find(
+      (item) => item.id === actionId
+    );
+
+    if (!action || action.status !== 'APPROVED') {
+      throw new Error(
+        'Only an approved action can be executed.'
+      );
+    }
+
+    const result = await intelligenceService.executeApprovedAction(
+      action,
+      activeWorkspaceId
+    );
+
+    if (!result.success) {
+      throw new Error(result.error || 'Action execution failed.');
+    }
+
+    // Refresh proposals from the backend after execution.
+    // Add the matching service method before enabling this refresh.
+  };
+
+  const rejectAction = (
+    _actionId: string,
+    _reason?: string
+  ): never => {
+    throw new Error(
+      'Action rejection is not connected to a backend endpoint yet.'
+    );
+  };
+
+  const failAction = (
+    _actionId: string,
+    _reason?: string
+  ): never => {
+    throw new Error(
+      'Action failure reporting is not connected to a backend endpoint yet.'
+    );
+  };
+
+  // ======================================================
+  // INTELLIGENCE — COPILOT
+  // ======================================================
+
+  const sendCopilotMessage = (_message: string): never => {
+    throw new Error(
+      'Copilot messaging is not connected to an AI backend endpoint yet.'
+    );
+  };
+
+  // ======================================================
+  // PLATFORM ADMINISTRATION
+  // ======================================================
+
+  const addPlatformUser = async (
+    _userData: Omit<PlatformUser, 'id'>
+  ): Promise<{ success: boolean; error?: string }> => {
+    return {
+      success: false,
+      error: 'Platform user creation is not connected to the backend yet.',
+    };
+  };
+
+  const addTenant = (
+    _tenantData: Omit<PlatformTenant, 'id' | 'createdDate'>
+  ): never => {
+    throw new Error(
+      'Tenant creation is not connected to a backend endpoint yet.'
+    );
+  };
+
+  // ======================================================
+  // NOTIFICATIONS
+  // ======================================================
+
+  const markNotificationRead = async (id: string): Promise<void> => {
+    await apiClient.patch(`/notifications/${id}/read`);
+
+    setNotifications((prev) =>
+      prev.map((notification) =>
+        notification.id === id
+          ? { ...notification, read: true }
+          : notification
       )
     );
   };
 
-  // Meetings & Voting
-  const castVote = async (meetingId: string, agendaItemId: string, vote: 'FOR' | 'AGAINST' | 'ABSTAIN') => {
-    setMeetings((prev) =>
-      prev.map((m) => {
-        if (m.id !== meetingId) return m;
-        return {
-          ...m,
-          agendaItems: m.agendaItems.map((item) => {
-            if (item.id !== agendaItemId) return item;
-            const prevVote = item.userVote;
-            if (prevVote === vote) return item; // Already voted this choice
+  const markAllNotificationsRead = async (): Promise<void> => {
+    await apiClient.post('/notifications/read-all');
 
-            let forCount = Math.max(0, item.votesFor || 0);
-            let againstCount = Math.max(0, item.votesAgainst || 0);
-            let abstainCount = Math.max(0, item.votesAbstain || 0);
-
-            if (prevVote === 'FOR') forCount = Math.max(0, forCount - 1);
-            if (prevVote === 'AGAINST') againstCount = Math.max(0, againstCount - 1);
-            if (prevVote === 'ABSTAIN') abstainCount = Math.max(0, abstainCount - 1);
-
-            if (vote === 'FOR') forCount++;
-            if (vote === 'AGAINST') againstCount++;
-            if (vote === 'ABSTAIN') abstainCount++;
-
-            return {
-              ...item,
-              userVote: vote,
-              votesFor: forCount,
-              votesAgainst: againstCount,
-              votesAbstain: abstainCount,
-            };
-          }),
-        };
-      })
+    setNotifications((prev) =>
+      prev.map((notification) => ({
+        ...notification,
+        read: true,
+      }))
     );
-
-    try {
-      await buildingsService.castVote(activeWorkspaceId, agendaItemId, vote);
-    } catch (err) {
-      console.warn('Cast vote note:', err);
-    }
-    addAuditLog('ASSEMBLY_BALLOT_CAST', 'COMMUNITY', `Cast ballot "${vote}" for agenda item #${agendaItemId}`);
   };
 
-  // Intelligence Lifecyle: PROPOSED -> APPROVED -> EXECUTED (or REJECTED / FAILED)
-  const approveAction = (actionId: string) => {
-    setProposedActions((prev) =>
-      prev.map((act) => {
-        if (act.id !== actionId) return act;
-        if (act.status !== 'PROPOSED') return act;
-        return {
-          ...act,
-          status: 'APPROVED',
-          reviewedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
-          reviewedBy: currentUser.name,
-          executedAt: undefined,
-        };
-      })
-    );
-    addAuditLog('AI_PROPOSAL_APPROVED', 'INTELLIGENCE_APPROVAL', `Approved proposal #${actionId} by ${currentUser.name}`);
-  };
+  // ======================================================
+  // BUILDINGS — REFRESH DATA
+  // ======================================================
 
-  const executeAction = async (actionId: string) => {
-    const act = proposedActions.find((a) => a.id === actionId);
-    if (!act || act.status !== 'APPROVED') {
-      console.warn(`[Intelligence] Action #${actionId} cannot be executed in status "${act?.status}". Must be APPROVED first.`);
+  const refreshBuildingData = useCallback(async (): Promise<void> => {
+    if (!activeWorkspaceId) {
+      setUnits([]);
+      setContributions([]);
+      setBuildingExpenses([]);
+      setPayments([]);
+      setTickets([]);
+      setProviders([]);
+      setDocuments([]);
+      setAnnouncements([]);
+      setMeetings([]);
+      setInterventions([]);
       return;
     }
 
-    const res = await intelligenceService.executeApprovedAction(act, activeWorkspaceId);
-    if (res.success) {
-      setProposedActions((prev) =>
-        prev.map((a) =>
-          a.id === actionId
-            ? { ...a, status: 'EXECUTED', executedAt: new Date().toISOString().replace('T', ' ').slice(0, 16) }
-            : a
-        )
-      );
-      addAuditLog('AI_PROPOSAL_EXECUTED', 'INTELLIGENCE_APPROVAL', `Executed proposal #${actionId}: "${act.title}"`);
-    } else {
-      setProposedActions((prev) =>
-        prev.map((a) =>
-          a.id === actionId
-            ? { ...a, status: 'FAILED', failureReason: res.error || 'Execution failure.' }
-            : a
-        )
-      );
-      addAuditLog('AI_PROPOSAL_FAILED', 'INTELLIGENCE_APPROVAL', `Execution failed for proposal #${actionId}: ${res.error}`);
-    }
-  };
+    const [
+      unitsResult,
+      contributionsResult,
+      expensesResult,
+      paymentsResult,
+      ticketsResult,
+      providersResult,
+      documentsResult,
+      announcementsResult,
+      meetingsResult,
+      interventionsResult,
+    ] = await Promise.all([
+      buildingsService.getUnits(activeWorkspaceId),
+      buildingsService.getContributions(activeWorkspaceId),
+      buildingsService.getExpenses(activeWorkspaceId),
+      buildingsService.getPayments(activeWorkspaceId),
+      buildingsService.getTickets(activeWorkspaceId),
+      buildingsService.getProviders(activeWorkspaceId),
+      buildingsService.getDocuments(activeWorkspaceId),
+      buildingsService.getAnnouncements(activeWorkspaceId),
+      buildingsService.getMeetings(activeWorkspaceId, currentUser?.id),
+      canViewInterventions(activeWorkspace, currentUser?.isPlatformAdmin === true)
+        ? buildingsService.getInterventions(activeWorkspaceId)
+        : Promise.resolve([] as Intervention[]),
+    ]);
 
-  const rejectAction = (actionId: string, reason?: string) => {
-    setProposedActions((prev) =>
-      prev.map((act) => {
-        if (act.id !== actionId) return act;
-        if (act.status !== 'PROPOSED' && act.status !== 'APPROVED') return act;
-        return {
-          ...act,
-          status: 'REJECTED',
-          reviewedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
-          reviewedBy: currentUser.name,
-          rejectionReason: reason || 'Declined during review.',
-        };
-      })
-    );
-    addAuditLog('AI_PROPOSAL_REJECTED', 'INTELLIGENCE_APPROVAL', `Rejected AI proposal #${actionId}`);
-  };
+    // Assign even empty arrays to avoid displaying stale workspace data.
+    setUnits(unitsResult);
+    setContributions(contributionsResult);
+    setBuildingExpenses(expensesResult);
+    setPayments(paymentsResult);
+    setTickets(ticketsResult);
+    setProviders(providersResult);
+    setDocuments(documentsResult);
+    setAnnouncements(announcementsResult);
+    setMeetings(meetingsResult);
+    setInterventions(interventionsResult);
+  }, [activeWorkspaceId, activeWorkspace, currentUser?.id, currentUser?.isPlatformAdmin]);
 
-  const failAction = (actionId: string, reason?: string) => {
-    setProposedActions((prev) =>
-      prev.map((act) => {
-        if (act.id !== actionId) return act;
-        return {
-          ...act,
-          status: 'FAILED',
-          failureReason: reason || 'Execution constraint violation.',
-        };
-      })
-    );
-    addAuditLog('AI_PROPOSAL_FAILED', 'INTELLIGENCE_APPROVAL', `Failed proposal #${actionId}`);
-  };
-
-  const sendCopilotMessage = (text: string) => {
-    const userMsg: CopilotMessage = {
-      id: `msg_${Date.now()}`,
-      sender: 'USER',
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const lower = text.toLowerCase();
-    const botReplyText = lower.includes('chore') || lower.includes('task')
-      ? 'I analyzed the chore completion logs. Elena and Sarah completed their tasks this week, while Marcus is scheduled next for common recycling. Would you like me to draft a reminder?'
-      : lower.includes('expense') || lower.includes('split') || lower.includes('bill')
-        ? 'I calculated the latest household expenditures and active recurring utilities. Any financial rebalancing proposal will require your explicit 2-step approval before ledger recording.'
-        : lower.includes('maintenance') || lower.includes('elevator') || lower.includes('ticket')
-          ? 'I am monitoring all ongoing facility tickets. Ticket TKT-2026-089 (Elevator Inspection) is dispatched with Otis Technicians.'
-          : `Acknowledged: "${text}". As your Nestora Intelligence copilot, I keep all proposals in a supervised human-in-the-loop state. You retain full supervisor authorization.`;
-
-    const botMsg: CopilotMessage = {
-      id: `msg_${Date.now() + 1}`,
-      sender: 'COPILOT',
-      text: botReplyText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    setCopilotMessages((prev) => [...prev, userMsg, botMsg]);
-  };
-
-  // Administration
-  const addPlatformUser = (userData: Omit<PlatformUser, 'id'>): { success: boolean; error?: string } => {
-    if (!userData.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userData.email)) {
-      return { success: false, error: 'Please enter a valid email address.' };
-    }
-    const duplicate = platformUsers.some((u) => u.email.toLowerCase() === userData.email.toLowerCase());
-    if (duplicate) {
-      return { success: false, error: `A user with email "${userData.email}" already exists.` };
-    }
-
-    const newUser: PlatformUser = {
-      ...userData,
-      id: `usr_${Date.now()}`,
-      lastLogin: 'Never logged in',
-      status: 'ACTIVE',
-    };
-    setPlatformUsers((prev) => [newUser, ...prev]);
-    addAuditLog('IAM_USER_PROVISIONED', 'AUTH', `Created IAM credential record for ${newUser.name} (${newUser.email})`);
-    return { success: true };
-  };
-
-  const addTenant = (tenantData: Omit<PlatformTenant, 'id' | 'createdDate'>) => {
-    const newTenant: PlatformTenant = {
-      ...tenantData,
-      id: `tnt_${Date.now()}`,
-      createdDate: new Date().toISOString().slice(0, 10),
-      healthScore: 98,
-      status: 'HEALTHY',
-    };
-    setTenants((prev) => [newTenant, ...prev]);
-    addAuditLog('TENANT_PROVISIONED', 'SYSTEM', `Provisioned new multi-tenant partition "${newTenant.name}"`);
-  };
-
-  const markNotificationRead = async (id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    try {
-      await apiClient.patch(`/notifications/${id}/read`);
-    } catch (err) {
-      console.warn('Mark notification read note:', err);
-    }
-  };
-
-  const markAllNotificationsRead = async () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    try {
-      await apiClient.post('/notifications/read-all');
-    } catch (err) {
-      console.warn('Mark all notifications read note:', err);
-    }
-  };
-
-  const refreshBuildingData = useCallback(async () => {
-    if (!activeWorkspaceId) return;
-    try {
-      const [unitsRes, contsRes, expsRes, paysRes, tktsRes, provsRes, docsRes, ancsRes, meetsRes, intsRes] = await Promise.all([
-        buildingsService.getUnits(activeWorkspaceId).catch(() => []),
-        buildingsService.getContributions(activeWorkspaceId).catch(() => []),
-        buildingsService.getExpenses(activeWorkspaceId).catch(() => []),
-        buildingsService.getPayments(activeWorkspaceId).catch(() => []),
-        buildingsService.getTickets(activeWorkspaceId).catch(() => []),
-        buildingsService.getProviders(activeWorkspaceId).catch(() => []),
-        buildingsService.getDocuments(activeWorkspaceId).catch(() => []),
-        buildingsService.getAnnouncements(activeWorkspaceId).catch(() => []),
-        buildingsService.getMeetings(activeWorkspaceId, currentUser?.id).catch(() => []),
-        buildingsService.getInterventions(activeWorkspaceId).catch(() => []),
-      ]);
-      if (unitsRes.length) setUnits(unitsRes);
-      if (contsRes.length) setContributions(contsRes);
-      setBuildingExpenses(expsRes);
-      setPayments(paysRes);
-      if (tktsRes.length) setTickets(tktsRes);
-      if (provsRes.length) setProviders(provsRes);
-      setDocuments(docsRes);
-      if (ancsRes.length) setAnnouncements(ancsRes);
-      if (meetsRes.length) setMeetings(meetsRes);
-      setInterventions(intsRes);
-    } catch (err) {
-      console.warn('[DataContext] refreshBuildingData error:', err);
-    }
-  }, [activeWorkspaceId]);
-
-  const resetDemoData = () => {
-    storage.clearAllDemoData();
-    setCurrentUser(CURRENT_USER);
-    setWorkspaces(INITIAL_WORKSPACES);
-    setActiveWorkspaceId('ws_oakwood');
-    setMembers(INITIAL_MEMBERS);
-    setExpenses(INITIAL_EXPENSES);
-    setSettlements(INITIAL_SETTLEMENTS);
-    setTasks(INITIAL_TASKS);
-    setShoppingList(INITIAL_SHOPPING);
-    setBills(INITIAL_BILLS);
-    setLivingRules(INITIAL_LIVING_RULES);
-    setLivingMaintenance(INITIAL_LIVING_MAINTENANCE);
-    setOnboardingItems(INITIAL_ONBOARDING_ITEMS);
-    setUnits(INITIAL_UNITS);
-    setContributions(INITIAL_COMMON_CONTRIBUTIONS);
-    setTickets(INITIAL_BUILDING_TICKETS);
-    setDocuments(INITIAL_DOCUMENTS);
-    setAnnouncements(INITIAL_ANNOUNCEMENTS);
-    setMeetings(INITIAL_MEETINGS);
-    setProposedActions(INITIAL_PROPOSED_ACTIONS);
-    setCopilotMessages(INITIAL_COPILOT_MESSAGES);
-    setTenants(INITIAL_PLATFORM_TENANTS);
-    setPlatformUsers(INITIAL_PLATFORM_USERS);
-    setAuditLogs(INITIAL_AUDIT_LOGS);
-    setNotifications(INITIAL_NOTIFICATIONS);
-    console.info('[Nestora DataContext] Reset complete.');
-  };
+  // ======================================================
+  // CONTEXT PROVIDER
+  // ======================================================
 
   return (
     <DataContext.Provider
       value={{
         currentUser,
+        activeWorkspaceId,
         updateCurrentUser,
+
         workspaces,
         activeWorkspace,
         switchWorkspace,
@@ -1921,47 +2793,64 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         deleteWorkspace,
         transferOwnership,
         refreshWorkspaces,
+        isWorkspaceListLoading,
+        isWorkspaceDataLoading,
+        workspaceDataErrors,
+        workspaceResourceStates,
+
         members,
         inviteMember,
         updateMemberRole,
+        updateMemberStatus,
         removeMember,
+        refreshWorkspaceMembers,
+
         expenses,
         addExpense,
         updateExpense,
         deleteExpense,
+
         settlements,
         recordSettlement,
         confirmSettlement,
+
         tasks,
         addTask,
         updateTask,
         updateTaskStatus,
         deleteTask,
+
         shoppingList,
         addShoppingItem,
         toggleShoppingItem,
         deleteShoppingItem,
+
         bills,
         addBill,
         updateBill,
         markBillPaid,
         deleteBill,
+
         livingRules,
         addLivingRule,
         agreeToRule,
         deleteLivingRule,
+
         livingMaintenance,
         submitLivingMaintenance,
         updateLivingMaintenanceStatus,
         deleteLivingMaintenance,
+
         onboardingItems,
         addOnboardingItem,
         toggleOnboardingStatus,
         deleteOnboardingItem,
+
         guests,
         addGuest,
         updateGuest,
         deleteGuest,
+
         facilities,
         reservations,
         addFacility,
@@ -1971,9 +2860,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         reportFacilityIssue,
         createReservation,
         cancelReservation,
+
         addCalendarEvent,
         updateCalendarEvent,
         deleteCalendarEvent,
+
         buildings,
         units,
         addUnit,
@@ -1981,54 +2872,69 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         deleteUnit,
         assignOwnership,
         assignResidency,
+
         buildingExpenses,
         addBuildingExpense,
         updateBuildingExpense,
         deleteBuildingExpense,
+
         contributions,
         recordContributionPaid,
         payments,
         recordPayment,
+
         tickets,
         addTicket,
         updateTicketStatus,
         reviewMaintenanceRequest,
+
         providers,
         createServiceProvider,
         updateServiceProvider,
         deleteServiceProvider,
+
         interventions,
         createIntervention,
         updateIntervention,
+
         documents,
         uploadDocument,
         deleteDocument,
+
         announcements,
         addAnnouncement,
         updateAnnouncement,
         deleteAnnouncement,
         acknowledgeAnnouncement,
+
         meetings,
         castVote,
+
         calendarEvents,
         refreshBuildingData,
+
         proposedActions,
         approveAction,
         executeAction,
         rejectAction,
         failAction,
+
         copilotMessages,
         sendCopilotMessage,
+
         tenants,
+        adminWorkspaces,
         addTenant,
+
         platformUsers,
         addPlatformUser,
+
         auditLogs,
         notifications,
         markNotificationRead,
         markAllNotificationsRead,
+
         addAuditLog,
-        resetDemoData,
       }}
     >
       {children}
@@ -2038,8 +2944,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
 export function useData() {
   const context = useContext(DataContext);
+
   if (!context) {
     throw new Error('useData must be used within a DataProvider');
   }
+
   return context;
 }

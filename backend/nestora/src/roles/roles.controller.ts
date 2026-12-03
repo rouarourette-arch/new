@@ -43,17 +43,40 @@ export class RolesController {
   }
 
   @Get('workspaces/:workspaceId/roles')
-  @UseGuards(WorkspaceGuard)
+  @UseGuards(WorkspaceGuard, PermissionsGuard)
+  @RequirePermissions('roles:view')
   @ApiOperation({ summary: 'List all available roles for a workspace' })
   @ApiParam({ name: 'workspaceId', description: 'Workspace ID' })
   @ApiOkResponse({ description: 'List of workspace roles' })
-  async getAvailableRoles(@Param('workspaceId') workspaceId: string) {
-    const roles = await this.rolesService.getAvailableRoles(workspaceId);
+  async getAvailableRoles(
+    @Param('workspaceId') workspaceId: string,
+    @CurrentUser() user: { id: string; isPlatformAdmin: boolean },
+  ) {
+    const roles = await this.rolesService.getAvailableRoles(
+      workspaceId,
+      user.id,
+      user.isPlatformAdmin,
+    );
+    return { roles };
+  }
+
+  @Get('workspaces/:workspaceId/invitation-roles')
+  @UseGuards(WorkspaceGuard, PermissionsGuard)
+  @RequirePermissions('members:invite')
+  @ApiOperation({ summary: 'List roles that may be assigned through workspace invitations' })
+  @ApiParam({ name: 'workspaceId', description: 'Workspace ID' })
+  @ApiOkResponse({ description: 'Invitation-assignable roles for this workspace' })
+  async getInvitationRoles(
+    @Param('workspaceId') workspaceId: string,
+    @CurrentUser() user: { id: string; isPlatformAdmin: boolean },
+  ) {
+    const roles = await this.rolesService.getInvitationRoles(workspaceId, user.id, user.isPlatformAdmin);
     return { roles };
   }
 
   @Get('workspaces/:workspaceId/roles/:id')
-  @UseGuards(WorkspaceGuard)
+  @UseGuards(WorkspaceGuard, PermissionsGuard)
+  @RequirePermissions('roles:view')
   @ApiOperation({ summary: 'Get single role details and permissions' })
   @ApiParam({ name: 'workspaceId', description: 'Workspace ID' })
   @ApiParam({ name: 'id', description: 'Role ID' })

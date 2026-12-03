@@ -1,74 +1,70 @@
+
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEnum,
-  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
-  Min,
   MinLength,
+  ValidateIf,
+  IsInt,
+  Min,
 } from 'class-validator';
 
 export enum WorkspaceType {
   BUILDING = 'BUILDING',
+  LIVING = 'LIVING',
+  /** @deprecated Retained as an input alias for existing clients. */
   HOUSEHOLD = 'HOUSEHOLD',
 }
 
 export class CreateWorkspaceDto {
-  @ApiProperty({
-    example: 'Résidence Les Palmiers',
-    description: 'Name of the workspace',
-  })
+  @ApiProperty({ example: 'Résidence Les Palmiers' })
   @IsString()
   @IsNotEmpty()
   @MinLength(2)
   @MaxLength(100)
   name!: string;
 
-  @ApiPropertyOptional({
-    example: 'Residential co-ownership in downtown',
-    description: 'Optional description of the workspace',
-  })
+  @ApiPropertyOptional({ example: 'Residential co-ownership in downtown' })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   description?: string;
 
   @ApiProperty({
-    enum: WorkspaceType,
+    enum: [WorkspaceType.LIVING, WorkspaceType.BUILDING, WorkspaceType.HOUSEHOLD],
     example: WorkspaceType.BUILDING,
-    description: 'Type of workspace: BUILDING or HOUSEHOLD',
+    description: 'Use LIVING or BUILDING. HOUSEHOLD remains accepted for compatibility.',
   })
   @IsEnum(WorkspaceType)
   type!: WorkspaceType;
 
-  // Building specific fields
-  @ApiPropertyOptional({
-    example: '15 Avenue Habib Bourguiba',
-    description: 'Street address (required for BUILDING, optional for HOUSEHOLD)',
-  })
-  @IsOptional()
+  @ApiPropertyOptional({ example: '15 Avenue Habib Bourguiba' })
+  @ValidateIf((o: CreateWorkspaceDto) =>
+    o.type === WorkspaceType.BUILDING || o.address !== undefined,
+  )
   @IsString()
+  @IsNotEmpty()
   @MaxLength(255)
   address?: string;
 
-  @ApiPropertyOptional({
-    example: 'Tunis',
-    description: 'City (required for BUILDING)',
-  })
-  @IsOptional()
+  @ApiPropertyOptional({ example: 'Tunis' })
+  @ValidateIf((o: CreateWorkspaceDto) =>
+    o.type === WorkspaceType.BUILDING || o.city !== undefined,
+  )
   @IsString()
+  @IsNotEmpty()
   @MaxLength(100)
   city?: string;
 
-  @ApiPropertyOptional({
-    example: 6,
-    description: 'Number of floors in building (required for BUILDING)',
-  })
-  @IsOptional()
+  @ApiPropertyOptional({ example: 6 })
+  @ValidateIf((o: CreateWorkspaceDto) =>
+    o.type === WorkspaceType.BUILDING ||
+    o.numberOfFloors !== undefined,
+  )
   @IsInt()
   @Min(1)
   numberOfFloors?: number;
 }
-

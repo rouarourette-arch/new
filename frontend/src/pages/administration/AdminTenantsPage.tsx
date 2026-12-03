@@ -1,81 +1,21 @@
 import React, { useState } from 'react';
-import {
-  Server,
-  Plus,
-  Search,
-  Building,
-  Home,
-  Shield,
-  Activity,
-  CheckCircle2,
-  AlertTriangle,
-  Globe,
-} from 'lucide-react';
+import { Server, Search } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
-import { Modal } from '../../components/ui/Modal';
-import { Input, Select } from '../../components/ui/Input';
+import { Input } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
-import { PlatformTenant } from '../../types';
 
 export const AdminTenantsPage: React.FC = () => {
-  const { tenants, addTenant } = useData();
+  const { tenants } = useData();
   const [searchTerm, setSearchTerm] = useState('');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-
-  // Form states
-  const [tenantName, setTenantName] = useState('');
-  const [subdomain, setSubdomain] = useState('');
-  const [partitionType, setPartitionType] = useState<PlatformTenant['type']>('BUILDING');
-  const [ownerEmail, setOwnerEmail] = useState('');
-  const [activeUnits, setActiveUnits] = useState('24');
-  const [formError, setFormError] = useState('');
-  const [successBanner, setSuccessBanner] = useState('');
 
   const filtered = tenants.filter((t) => {
     return (
       t.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.subdomain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.ownerEmail.toLowerCase().includes(searchTerm.toLowerCase())
+      (t.subdomain ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (t.ownerEmail ?? '').toLowerCase().includes(searchTerm.toLowerCase())
     );
   });
-
-  const handleDeployTenant = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-
-    if (!tenantName.trim()) {
-      setFormError('Tenant name is required.');
-      return;
-    }
-    if (!subdomain.trim()) {
-      setFormError('Subdomain is required.');
-      return;
-    }
-    if (!ownerEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
-      setFormError('A valid custodian email address is required.');
-      return;
-    }
-
-    addTenant({
-      name: tenantName.trim(),
-      subdomain: subdomain.trim().toLowerCase().replace(/[^a-z0-9-.]/g, ''),
-      type: partitionType,
-      ownerEmail: ownerEmail.trim(),
-      activeUnitsOrRooms: Number(activeUnits) || 12,
-      monthlyRevenueEstimate: (Number(activeUnits) || 12) * 200,
-      healthScore: 99,
-      status: 'HEALTHY',
-    });
-
-    setSuccessBanner(`Successfully provisioned tenant instance "${tenantName}".`);
-    setTimeout(() => setSuccessBanner(''), 4000);
-    setIsModalOpen(false);
-    setTenantName('');
-    setSubdomain('');
-    setOwnerEmail('');
-  };
 
   return (
     <div className="space-y-6">
@@ -88,24 +28,9 @@ export const AdminTenantsPage: React.FC = () => {
             Provision, inspect, and govern multi-tenant building and co-living client workspaces
           </p>
         </div>
-        <Button
-          variant="primary"
-          icon={<Plus className="w-4 h-4" />}
-          onClick={() => {
-            setFormError('');
-            setIsModalOpen(true);
-          }}
-        >
-          Provision Tenant
-        </Button>
       </div>
 
-      {successBanner && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          <span>{successBanner}</span>
-        </div>
-      )}
+      <p role="status" className="text-sm text-[#78847C] dark:text-[#B1BDB4]">Tenant provisioning is unavailable in the verified backend contract.</p>
 
       <div className="flex items-center gap-3">
         <div className="flex-1">
@@ -140,11 +65,11 @@ export const AdminTenantsPage: React.FC = () => {
                       {tenant.name}
                     </p>
                     <p className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
-                      Created {tenant.createdDate}
+                      {tenant.createdDate ?? 'Creation date unavailable'}
                     </p>
                   </td>
                   <td className="py-3.5 px-4 font-mono text-xs text-[#234B3A] dark:text-[#8FAF9A]">
-                    {tenant.subdomain}
+                    {tenant.subdomain ?? 'Unavailable'}
                   </td>
                   <td className="py-3.5 px-4">
                     <Badge variant={tenant.type === 'BUILDING' ? 'primary' : 'success'} size="sm">
@@ -152,31 +77,31 @@ export const AdminTenantsPage: React.FC = () => {
                     </Badge>
                   </td>
                   <td className="py-3.5 px-4 text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                    {tenant.ownerEmail}
+                    {tenant.ownerEmail ?? 'Unavailable'}
                   </td>
                   <td className="py-3.5 px-4 font-mono text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                    {tenant.activeUnitsOrRooms} Units/Rooms
+                    {tenant.activeUnitsOrRooms == null ? 'Unavailable' : `${tenant.activeUnitsOrRooms} members`}
                   </td>
                   <td className="py-3.5 px-4">
                     <div className="flex items-center gap-2">
                       <div className="w-16 h-2 rounded-full bg-[#EAECE8] dark:bg-[#1D2A23] overflow-hidden">
                         <div
                           className="h-full bg-emerald-500 rounded-full"
-                          style={{ width: `${tenant.healthScore}%` }}
+                          style={{ width: `${tenant.healthScore ?? 0}%` }}
                         />
                       </div>
                       <span className="font-mono text-xs font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                        {tenant.healthScore}%
+                        {tenant.healthScore == null ? 'Unavailable' : `${tenant.healthScore}%`}
                       </span>
                     </div>
                   </td>
                   <td className="py-3.5 px-4 text-right">
                     <Badge
-                      variant={tenant.status === 'HEALTHY' ? 'success' : 'warning'}
+                      variant={tenant.status === 'HEALTHY' ? 'success' : tenant.status ? 'warning' : 'neutral'}
                       size="sm"
                       dot
                     >
-                      {tenant.status}
+                      {tenant.status ?? 'Unavailable'}
                     </Badge>
                   </td>
                 </tr>
@@ -186,71 +111,6 @@ export const AdminTenantsPage: React.FC = () => {
         </div>
       </Card>
 
-      {/* Modal */}
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Provision New Tenant Fleet Instance"
-        description="Bootstrap an isolated organization workspace partition"
-      >
-        <form onSubmit={handleDeployTenant} className="space-y-4">
-          {formError && (
-            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-600 dark:text-red-300 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{formError}</span>
-            </div>
-          )}
-
-          <Input
-            label="Tenant Name"
-            placeholder="e.g. Bellevue Horizon HOA"
-            value={tenantName}
-            onChange={(e) => setTenantName(e.target.value)}
-            required
-          />
-          <Input
-            label="Subdomain Route"
-            placeholder="bellevue-horizon.nestora.io"
-            value={subdomain}
-            onChange={(e) => setSubdomain(e.target.value)}
-            required
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Partition Model"
-              value={partitionType}
-              onChange={(e) => setPartitionType(e.target.value as PlatformTenant['type'])}
-            >
-              <option value="BUILDING">Nestora Buildings (Multi-Family)</option>
-              <option value="LIVING">Nestora Living (Co-Living)</option>
-            </Select>
-            <Input
-              label="Custodian Email"
-              type="email"
-              placeholder="admin@horizonhoa.org"
-              value={ownerEmail}
-              onChange={(e) => setOwnerEmail(e.target.value)}
-              required
-            />
-          </div>
-
-          <Input
-            label="Capacity (Units / Bedrooms)"
-            type="number"
-            value={activeUnits}
-            onChange={(e) => setActiveUnits(e.target.value)}
-          />
-
-          <div className="flex justify-end gap-3 pt-3">
-            <Button type="button" variant="ghost" onClick={() => setIsModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary">
-              Deploy Partition
-            </Button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 };

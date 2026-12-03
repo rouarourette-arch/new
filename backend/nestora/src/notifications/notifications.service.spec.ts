@@ -27,15 +27,7 @@ describe('NotificationsService', () => {
     service = new NotificationsService(mockPrisma);
   });
 
-  it('creates in-app notification and checks dispatch preferences', async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      id: 'user-1',
-      accountSettings: {
-        emailNotifications: true,
-        pushNotifications: false,
-      },
-    });
-
+  it('creates an in-app notification without claiming email or push delivery', async () => {
     mockPrisma.notification.create.mockResolvedValue({
       id: 'notif-1',
       title: 'Task Assigned',
@@ -53,8 +45,7 @@ describe('NotificationsService', () => {
     );
 
     expect(res.notification.id).toBe('notif-1');
-    expect(res.dispatchedChannels.email).toBe(true);
-    expect(res.dispatchedChannels.push).toBe(false);
+    expect(res).toEqual({ notification: expect.objectContaining({ id: 'notif-1' }) });
   });
 
   it('lists notifications for user with pagination and sorting', async () => {

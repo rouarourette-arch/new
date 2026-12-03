@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
@@ -5,6 +6,8 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { WorkspacesService } from '../src/workspaces/workspaces.service.js';
+import { WorkspaceType } from '../src/workspaces/dto/create-workspace.dto.js';
 
 describe('Workspaces (e2e)', () => {
   let app: INestApplication<App>;
@@ -82,6 +85,25 @@ describe('Workspaces (e2e)', () => {
   });
 
   describe('POST /api/workspaces', () => {
+    it('rolls back workspace and specialization when owner membership creation fails', async () => {
+      const uniqueName = `Rollback ${randomUUID()}`;
+      await expect(
+        app.get(WorkspacesService).create(randomUUID(), {
+          name: uniqueName,
+          type: WorkspaceType.LIVING,
+        }),
+      ).rejects.toBeDefined();
+
+      const rolledBackWorkspace = await prisma.workspace.findFirst({
+        where: { name: uniqueName },
+      });
+      const rolledBackHousehold = await prisma.household.findFirst({
+        where: { name: uniqueName },
+      });
+      expect(rolledBackWorkspace).toBeNull();
+      expect(rolledBackHousehold).toBeNull();
+    });
+
     it('creates a BUILDING workspace with creator as OWNER', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/workspaces')
@@ -119,21 +141,21 @@ describe('Workspaces (e2e)', () => {
         .expect(400);
     });
 
-    it('creates a HOUSEHOLD workspace with creator as OWNER', async () => {
+    it('creates a LIVING workspace with creator as OWNER', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/workspaces')
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
           name: 'Coloc Lac 2',
           description: 'Student and young professionals flatshare',
-          type: 'HOUSEHOLD',
+          type: 'LIVING',
           address: 'Rue du Lac Biwa, Les Berges du Lac',
         })
         .expect(201);
 
       expect(res.body.workspace).toBeDefined();
       expect(res.body.workspace.name).toBe('Coloc Lac 2');
-      expect(res.body.workspace.type).toBe('HOUSEHOLD');
+      expect(res.body.workspace.type).toBe('LIVING');
       expect(res.body.workspace.household.address).toBe(
         'Rue du Lac Biwa, Les Berges du Lac',
       );
@@ -164,17 +186,58 @@ describe('Workspaces (e2e)', () => {
         (w: any) => w.id === householdWorkspaceId,
       );
       expect(household).toBeDefined();
-      expect(household.type).toBe('HOUSEHOLD');
+      expect(household.type).toBe('LIVING');
       expect(household.myMembership.role).toBe('OWNER');
     });
 
     it('returns empty list for user with no memberships', async () => {
+      const residentRole = await prisma.role.findFirst({
+        where: { workspaceId: null, name: 'RESIDENT' },
+      });
+      expect(residentRole).toBeDefined();
+      await prisma.membership.create({
+        data: {
+          userId: thirdUser.id,
+          workspaceId: buildingWorkspaceId,
+          roleId: residentRole!.id,
+          status: 'PENDING',
+        },
+      });
+
       const res = await request(app.getHttpServer())
         .get('/api/workspaces')
         .set('Authorization', `Bearer ${thirdUserToken}`)
         .expect(200);
 
       expect(res.body.workspaces).toEqual([]);
+    });
+
+    it('stores exactly one specialization per workspace in the current database', async () => {
+      const workspaces = await prisma.workspace.findMany({
+        select: {
+          building: { select: { workspaceId: true } },
+          household: { select: { workspaceId: true } },
+        },
+      });
+      const malformedCount = workspaces.filter(
+        (workspace) => Boolean(workspace.building) === Boolean(workspace.household),
+      ).length;
+      expect(malformedCount).toBe(0);
+    });
+
+    it('keeps workspace-scoped roles attached only to memberships in that workspace', async () => {
+      const memberships = await prisma.membership.findMany({
+        select: {
+          workspaceId: true,
+          role: { select: { workspaceId: true } },
+        },
+      });
+      const mismatchedRoles = memberships.filter(
+        (membership) =>
+          membership.role.workspaceId !== null &&
+          membership.role.workspaceId !== membership.workspaceId,
+      );
+      expect(mismatchedRoles).toHaveLength(0);
     });
   });
 
@@ -225,6 +288,21 @@ describe('Workspaces (e2e)', () => {
       expect(res.body.workspace.building.numberOfFloors).toBe(7);
     });
 
+    it('updates Living workspace and Household details', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/api/workspaces/${householdWorkspaceId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          name: 'Coloc Lac 2 Updated',
+          address: 'Rue du Lac Biwa 2',
+        })
+        .expect(200);
+
+      expect(res.body.workspace.type).toBe('LIVING');
+      expect(res.body.workspace.household.name).toBe('Coloc Lac 2 Updated');
+      expect(res.body.workspace.household.address).toBe('Rue du Lac Biwa 2');
+    });
+
     it('denies update from outsider', async () => {
       await request(app.getHttpServer())
         .patch(`/api/workspaces/${buildingWorkspaceId}`)
@@ -244,6 +322,16 @@ describe('Workspaces (e2e)', () => {
         .expect(200);
 
       expect(res.body.workspace.status).toBe('ARCHIVED');
+
+      const listing = await request(app.getHttpServer())
+        .get('/api/workspaces')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      expect(
+        listing.body.workspaces.some(
+          (workspace: any) => workspace.id === householdWorkspaceId,
+        ),
+      ).toBe(false);
     });
 
     it('reactivates workspace via status endpoint', async () => {
@@ -256,6 +344,27 @@ describe('Workspaces (e2e)', () => {
         .expect(200);
 
       expect(res.body.workspace.status).toBe('ACTIVE');
+    });
+
+    it('suspends an owned workspace and allows its OWNER to reactivate it', async () => {
+      const suspended = await request(app.getHttpServer())
+        .patch(`/api/workspaces/${householdWorkspaceId}/status`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ status: 'SUSPENDED' })
+        .expect(200);
+      expect(suspended.body.workspace.status).toBe('SUSPENDED');
+
+      await request(app.getHttpServer())
+        .get(`/api/workspaces/${householdWorkspaceId}/select`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(403);
+
+      const reactivated = await request(app.getHttpServer())
+        .patch(`/api/workspaces/${householdWorkspaceId}/status`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ status: 'ACTIVE' })
+        .expect(200);
+      expect(reactivated.body.workspace.status).toBe('ACTIVE');
     });
   });
 
@@ -303,6 +412,19 @@ describe('Workspaces (e2e)', () => {
         .expect(200);
 
       expect(user1Check.body.workspace.myMembership.role).toBe('MANAGER');
+
+      const ownerWorkspaces = await request(app.getHttpServer())
+        .get('/api/workspaces')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      const building = ownerWorkspaces.body.workspaces.find(
+        (workspace: any) => workspace.id === buildingWorkspaceId,
+      );
+      const living = ownerWorkspaces.body.workspaces.find(
+        (workspace: any) => workspace.id === householdWorkspaceId,
+      );
+      expect(building.myMembership.role).toBe('MANAGER');
+      expect(living.myMembership.role).toBe('OWNER');
     });
 
     it('rejects ownership transfer if target user is not in workspace', async () => {
@@ -315,6 +437,35 @@ describe('Workspaces (e2e)', () => {
         .expect(400);
     });
 
+    it('rejects ownership transfer to an active member whose account is inactive', async () => {
+      await prisma.membership.update({
+        where: {
+          userId_workspaceId: {
+            userId: thirdUser.id,
+            workspaceId: buildingWorkspaceId,
+          },
+        },
+        data: { status: 'ACTIVE', joinedAt: new Date() },
+      });
+      await prisma.user.update({
+        where: { id: thirdUser.id },
+        data: { isActive: false },
+      });
+
+      try {
+        await request(app.getHttpServer())
+          .post(`/api/workspaces/${buildingWorkspaceId}/transfer-ownership`)
+          .set('Authorization', `Bearer ${secondUserToken}`)
+          .send({ targetUserId: thirdUser.id })
+          .expect(400);
+      } finally {
+        await prisma.user.update({
+          where: { id: thirdUser.id },
+          data: { isActive: true },
+        });
+      }
+    });
+
     it('rejects self-transfer of ownership', async () => {
       await request(app.getHttpServer())
         .post(`/api/workspaces/${buildingWorkspaceId}/transfer-ownership`)
@@ -323,6 +474,42 @@ describe('Workspaces (e2e)', () => {
           targetUserId: secondUser.id,
         })
         .expect(400);
+    });
+  });
+
+  describe('Platform Admin workspace policy', () => {
+    it('allows an authorized Platform Admin to select, manage status, and transfer ownership', async () => {
+      await prisma.platformAdmin.create({
+        data: {
+          userId: thirdUser.id,
+          adminLevel: 'SUPER_ADMIN',
+        },
+      });
+
+      const selected = await request(app.getHttpServer())
+        .get(`/api/workspaces/${householdWorkspaceId}/select`)
+        .set('Authorization', `Bearer ${thirdUserToken}`)
+        .expect(200);
+      expect(selected.body.workspace.myMembership.role).toBe('PLATFORM_ADMIN');
+      expect(selected.body.workspace.myMembership.permissions).toEqual(['*']);
+
+      await request(app.getHttpServer())
+        .patch(`/api/workspaces/${householdWorkspaceId}/status`)
+        .set('Authorization', `Bearer ${thirdUserToken}`)
+        .send({ status: 'SUSPENDED' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .patch(`/api/workspaces/${householdWorkspaceId}/status`)
+        .set('Authorization', `Bearer ${thirdUserToken}`)
+        .send({ status: 'ACTIVE' })
+        .expect(200);
+
+      const transferred = await request(app.getHttpServer())
+        .post(`/api/workspaces/${buildingWorkspaceId}/transfer-ownership`)
+        .set('Authorization', `Bearer ${thirdUserToken}`)
+        .send({ targetUserId: ownerUser.id })
+        .expect(200);
+      expect(transferred.body.newOwnerId).toBe(ownerUser.id);
     });
   });
 });

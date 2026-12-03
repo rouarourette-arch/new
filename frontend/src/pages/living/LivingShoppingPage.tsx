@@ -21,14 +21,10 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { Tabs } from '../../components/ui/Tabs';
 import { useData } from '../../contexts/DataContext';
-import { livingService } from '../../services/livingService';
+import { livingService, LivingShoppingList } from '../../services/livingService';
 import { ShoppingItem } from '../../types';
 
-interface BackendShoppingList {
-  id: string;
-  name: string;
-  items: any[];
-}
+type BackendShoppingList = LivingShoppingList;
 
 export const LivingShoppingPage: React.FC = () => {
   const { activeWorkspace, currentUser } = useData();
@@ -59,15 +55,8 @@ export const LivingShoppingPage: React.FC = () => {
     setIsLoading(true);
     try {
       const fetchedLists = await livingService.getShoppingLists(activeWorkspace.id);
-      if (fetchedLists && fetchedLists.length > 0) {
-        setLists(fetchedLists);
-        setActiveListId((prev) => (fetchedLists.some((l: any) => l.id === prev) ? prev : fetchedLists[0].id));
-      } else {
-        // Create initial default list if none exist
-        const initial = await livingService.createShoppingList(activeWorkspace.id, 'Main Groceries');
-        setLists([initial]);
-        setActiveListId(initial.id);
-      }
+      setLists(fetchedLists);
+      setActiveListId((prev) => fetchedLists.some((list) => list.id === prev) ? prev : fetchedLists[0]?.id ?? '');
     } catch (err) {
       console.warn('Failed to load shopping lists:', err);
     } finally {
@@ -88,10 +77,10 @@ export const LivingShoppingPage: React.FC = () => {
     return activeList.items.map((it: any) => ({
       id: it.id,
       name: it.name,
-      category: (it.category || 'Pantry') as ShoppingItem['category'],
+      category: (it.category || 'Uncategorized') as ShoppingItem['category'],
       quantity: String(it.quantity || '1'),
       addedById: it.addedById || '',
-      addedByName: it.addedBy?.fullName || 'Roommate',
+      addedByName: it.addedBy?.fullName || 'Name not provided',
       urgent: it.urgent || false,
       purchased: !!it.isPurchased,
       estimatedCost: it.estimatedCost ? Number(it.estimatedCost) : undefined,
@@ -214,7 +203,7 @@ export const LivingShoppingPage: React.FC = () => {
           <Button
             variant="outline"
             icon={<Receipt className="w-4 h-4" />}
-            onClick={() => navigate('/living/expenses')}
+            onClick={() => navigate('/app/living/expenses')}
           >
             Split Expense
           </Button>

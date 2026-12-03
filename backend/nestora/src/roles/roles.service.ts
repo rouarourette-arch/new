@@ -25,8 +25,37 @@ export class RolesService {
   /**
    * Get all roles available for a workspace (global predefined + workspace custom)
    */
-  async getAvailableRoles(workspaceId: string) {
-    return this.prisma.role.findMany({
+  async getAvailableRoles(
+    workspaceId: string,
+    userId: string,
+    isPlatformAdmin = false,
+  ) {
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        building: { select: { workspaceId: true } },
+        household: { select: { workspaceId: true } },
+      },
+    });
+    if (!workspace) throw new NotFoundException('Workspace not found');
+    if (Boolean(workspace.building) === Boolean(workspace.household)) {
+      throw new ConflictException('Workspace specialization is invalid');
+    }
+
+    const member = isPlatformAdmin
+      ? null
+      : await this.prisma.membership.findUnique({
+          where: { userId_workspaceId: { userId, workspaceId } },
+          include: { role: { include: { permissions: true } } },
+        });
+    if (!isPlatformAdmin && (!member || member.status !== 'ACTIVE')) {
+      throw new ForbiddenException('Active workspace membership is required');
+    }
+    const isOwner = member?.role.name === 'OWNER';
+    const heldCodes = new Set(member?.role.permissions.map((permission) => permission.code) ?? []);
+    if (!isOwner && !isPlatformAdmin && !heldCodes.has('roles:assign')) return [];
+
+    const roles = await this.prisma.role.findMany({
       where: {
         OR: [{ workspaceId: null }, { workspaceId }],
       },
@@ -40,6 +69,46 @@ export class RolesService {
         },
       },
       orderBy: [{ isCustom: 'asc' }, { name: 'asc' }],
+    });
+    return roles.filter((role) => {
+      if (role.name === 'OWNER' || role.name === 'PROVIDER' || role.name === 'PLATFORM_ADMIN') return false;
+      if (role.name === 'MANAGER' && !isOwner) return false;
+      if (role.name === 'ROOMMATE' && !workspace.household) return false;
+      if (role.name === 'RESIDENT' && !workspace.building) return false;
+      if (role.permissions.some((permission) => permission.code.startsWith('admin:'))) return false;
+      if (isOwner || isPlatformAdmin) return true;
+      return role.permissions.every((permission) => heldCodes.has(permission.code));
+    });
+  }
+
+  async getInvitationRoles(workspaceId: string, userId: string, isPlatformAdmin = false) {
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { building: { select: { workspaceId: true } }, household: { select: { workspaceId: true } } },
+    });
+    if (!workspace) throw new NotFoundException('Workspace not found');
+    if (Boolean(workspace.building) === Boolean(workspace.household)) throw new ConflictException('Workspace specialization is invalid');
+
+    const member = isPlatformAdmin ? null : await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId, workspaceId } },
+      include: { role: { include: { permissions: true } } },
+    });
+    if (!isPlatformAdmin && (!member || member.status !== 'ACTIVE')) throw new ForbiddenException('Active workspace membership is required');
+    const isOwner = member?.role.name === 'OWNER';
+    const heldCodes = new Set(member?.role.permissions.map(permission => permission.code) ?? []);
+    const roles = await this.prisma.role.findMany({
+      where: { OR: [{ workspaceId: null }, { workspaceId }] },
+      include: { permissions: { select: { id: true, code: true, description: true } } },
+      orderBy: [{ isCustom: 'asc' }, { name: 'asc' }],
+    });
+    return roles.filter(role => {
+      const name = role.name.toUpperCase();
+      if (['OWNER', 'MANAGER', 'PROVIDER', 'PLATFORM_ADMIN'].includes(name) || name.startsWith('PLATFORM_')) return false;
+      if (role.workspaceId === null && !['RESIDENT', 'ROOMMATE'].includes(name)) return false;
+      if (name === 'ROOMMATE' && !workspace.household) return false;
+      if (name === 'RESIDENT' && !workspace.building) return false;
+      if (role.permissions.some(permission => permission.code.startsWith('admin:'))) return false;
+      return isOwner || isPlatformAdmin || role.permissions.every(permission => heldCodes.has(permission.code));
     });
   }
 
@@ -80,6 +149,7 @@ export class RolesService {
     isPlatformAdmin = false,
   ) {
     const roleName = dto.name.trim().toUpperCase();
+    this.validateWorkspaceRoleName(roleName);
 
     // Check duplicate name in workspace
     const existing = await this.prisma.role.findFirst({
@@ -109,6 +179,7 @@ export class RolesService {
         `Invalid permission codes specified: ${invalid.join(', ')}`,
       );
     }
+    this.validateWorkspacePermissionCodes(dto.permissionCodes);
 
     // Prevent privilege escalation: user cannot grant permissions they do not possess
     await this.assertNoPrivilegeEscalation(
@@ -164,6 +235,7 @@ export class RolesService {
   ) {
     const role = await this.prisma.role.findUnique({
       where: { id: roleId },
+      include: { permissions: { select: { id: true, code: true } } },
     });
 
     if (!role) {
@@ -177,6 +249,7 @@ export class RolesService {
     let roleName = role.name;
     if (dto.name) {
       roleName = dto.name.trim().toUpperCase();
+      this.validateWorkspaceRoleName(roleName);
       if (roleName !== role.name) {
         const existing = await this.prisma.role.findFirst({
           where: {
@@ -202,6 +275,7 @@ export class RolesService {
       if (validPermissions.length !== dto.permissionCodes.length) {
         throw new BadRequestException('One or more permission codes are invalid');
       }
+      this.validateWorkspacePermissionCodes(dto.permissionCodes);
 
       await this.assertNoPrivilegeEscalation(
         workspaceId,
@@ -239,13 +313,33 @@ export class RolesService {
 
     await this.prisma.auditLog.create({
       data: {
-        action: 'ROLE_UPDATED',
+        action: dto.permissionCodes !== undefined
+          ? 'ROLE_PERMISSIONS_UPDATED'
+          : 'ROLE_UPDATED',
         entityType: 'ROLE',
         entityId: roleId,
         userId,
         workspaceId,
       },
     });
+
+    if (dto.permissionCodes !== undefined) {
+      const assignedMembers = await this.prisma.membership.findMany({
+        where: { roleId, status: 'ACTIVE' },
+        select: { userId: true },
+      });
+      if (assignedMembers.length) {
+        await this.prisma.notification.createMany({
+          data: assignedMembers.map(({ userId }) => ({
+            userId,
+            workspaceId,
+            title: 'Workspace permissions updated',
+            message: `Permissions for your ${updated.name} role have changed.`,
+            type: 'ROLE_PERMISSIONS_UPDATED',
+          })),
+        });
+      }
+    }
 
     return updated;
   }
@@ -303,6 +397,18 @@ export class RolesService {
   }
 
   // --- Helpers ---
+
+  private validateWorkspaceRoleName(name: string) {
+    if (name === 'PLATFORM_ADMIN' || name === 'PROVIDER') {
+      throw new BadRequestException(`${name} is not assignable as a workspace role`);
+    }
+  }
+
+  private validateWorkspacePermissionCodes(codes: string[]) {
+    if (codes.some((code) => code.startsWith('admin:'))) {
+      throw new BadRequestException('Platform permissions cannot be assigned to workspace roles');
+    }
+  }
 
   private async assertNoPrivilegeEscalation(
     workspaceId: string,

@@ -44,10 +44,8 @@ export const BuildingsDocumentsPage: React.FC = () => {
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
-  const isManagerOrOwner =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const canManageDocuments = activeWorkspace?.permissions?.includes('documents:manage') === true
+    || currentUser?.isPlatformAdmin === true;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError('');
@@ -95,7 +93,7 @@ export const BuildingsDocumentsPage: React.FC = () => {
         category: category as any,
         fileSize: fileSizeMB,
         fileType: fileType as any,
-        uploadedBy: currentUser.name || 'Building Manager',
+        uploadedBy: currentUser?.name || '',
         accessLevel,
         _file: selectedFile || undefined,
       });
@@ -153,7 +151,7 @@ export const BuildingsDocumentsPage: React.FC = () => {
             HOA declarations, audited financials, assembly minutes, and insurance binders for {activeWorkspace.name}
           </p>
         </div>
-        {isManagerOrOwner && (
+        {canManageDocuments && (
           <Button
             variant="primary"
             icon={<Plus className="w-4 h-4" />}
@@ -204,25 +202,25 @@ export const BuildingsDocumentsPage: React.FC = () => {
                   <FileText className="w-6 h-6" />
                 </div>
                 <Badge variant={doc.accessLevel === 'BOARD_ONLY' ? 'danger' : 'neutral'} size="sm">
-                  {doc.accessLevel.replace('_', ' ')}
+                  {doc?.accessLevel?.replace('_', ' ')}
                 </Badge>
               </div>
 
               <div>
                 <h3 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0] break-words">
-                  {doc.name}
+                  {doc?.name}
                 </h3>
                 <p className="text-xs text-[#234B3A] dark:text-[#8FAF9A] font-semibold mt-0.5">
-                  {doc.category}
+                  {doc?.category}
                 </p>
               </div>
 
               <div className="flex items-center gap-3 text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                {doc.fileSize && <span>{doc.fileSize}</span>}
-                {doc.fileSize && <span>•</span>}
-                <span>Uploaded {doc.uploadDate}</span>
+                {doc?.fileSize && <span>{doc?.fileSize}</span>}
+                {doc?.fileSize && <span>•</span>}
+                <span>Uploaded {doc?.uploadDate}</span>
                 <span>•</span>
-                <span>By {doc.uploadedBy}</span>
+                <span>By {doc?.uploadedBy}</span>
               </div>
             </div>
 
@@ -243,7 +241,7 @@ export const BuildingsDocumentsPage: React.FC = () => {
               >
                 Download
               </Button>
-              {isManagerOrOwner && (
+              {canManageDocuments && (
                 <Button
                   variant="ghost"
                   size="sm"

@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsInt,
+  IsBoolean,
   IsOptional,
   IsString,
   MaxLength,
@@ -54,5 +55,29 @@ export class UpdateWorkspaceDto {
   @IsInt()
   @Min(1)
   numberOfFloors?: number;
+
+  @ApiPropertyOptional({
+    description: 'Allow this active workspace to appear in authenticated discovery.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDiscoverable?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Allow eligible users to submit a future join request. Requires discovery to be enabled.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowJoinRequests?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Allow providers with an active profile to request assignment to this workspace.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowProviderAssignments?: boolean;
 }
 

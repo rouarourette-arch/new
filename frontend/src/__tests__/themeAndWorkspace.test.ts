@@ -9,7 +9,8 @@ describe('Global Theme and Workspace Service Tests', () => {
       expect(mapRole('ROOMMATE')).toBe('ROOMMATE');
       expect(mapRole('PROVIDER')).toBe('PROVIDER');
       expect(mapRole('PLATFORM_ADMIN')).toBe('PLATFORM_ADMIN');
-      expect(mapRole(undefined)).toBe('RESIDENT');
+      expect(() => mapRole(undefined)).toThrow(/role is missing/i);
+      expect(() => mapRole('UNRECOGNIZED_ROLE')).toThrow(/unsupported workspace role/i);
     });
   });
 

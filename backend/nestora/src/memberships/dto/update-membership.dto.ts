@@ -1,16 +1,18 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsOptional, IsUUID } from 'class-validator';
+import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import { MembershipStatus } from '../../../../generated/prisma/client.js';
+
+type EditableMembershipStatus = 'ACTIVE' | 'SUSPENDED';
 
 export class UpdateMembershipDto {
   @ApiPropertyOptional({
-    enum: MembershipStatus,
+    enum: [MembershipStatus.ACTIVE, MembershipStatus.SUSPENDED],
     example: MembershipStatus.SUSPENDED,
-    description: 'Updated membership status (ACTIVE, SUSPENDED, LEFT)',
+    description: 'Set an active membership to SUSPENDED or explicitly restore a SUSPENDED membership to ACTIVE. LEFT is permanent.',
   })
   @IsOptional()
-  @IsEnum(MembershipStatus)
-  status?: MembershipStatus;
+  @IsIn([MembershipStatus.ACTIVE, MembershipStatus.SUSPENDED])
+  status?: EditableMembershipStatus;
 
   @ApiPropertyOptional({
     example: 'd3b07384-d113-4670-8b1b-2615a6b0c2a8',

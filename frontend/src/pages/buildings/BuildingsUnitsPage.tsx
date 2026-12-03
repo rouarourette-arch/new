@@ -33,7 +33,6 @@ export const BuildingsUnitsPage: React.FC = () => {
     assignOwnership,
     assignResidency,
     activeWorkspace,
-    currentUser,
   } = useData();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -41,22 +40,14 @@ export const BuildingsUnitsPage: React.FC = () => {
 
   // Add unit form state
   const [unitNumber, setUnitNumber] = useState('');
-  const [floor, setFloor] = useState('1');
-  const [type, setType] = useState<Unit['type']>('2BR');
-  const [areaSqFt, setAreaSqFt] = useState('950');
-  const [ownershipSharePercentage, setOwnershipSharePercentage] = useState('5.00');
-  const [residentName, setResidentName] = useState('');
-  const [ownerName, setOwnerName] = useState('');
-  const [currentMonthlyDues, setCurrentMonthlyDues] = useState('180');
+  const [floor, setFloor] = useState('');
+  const [areaSqFt, setAreaSqFt] = useState('');
 
   // Edit unit state
   const [editUnit, setEditUnit] = useState<Unit | null>(null);
   const [editNumber, setEditNumber] = useState('');
-  const [editFloor, setEditFloor] = useState(1);
-  const [editType, setEditType] = useState<Unit['type']>('2BR');
-  const [editArea, setEditArea] = useState(900);
-  const [editShare, setEditShare] = useState(5.0);
-  const [editDues, setEditDues] = useState(180);
+  const [editFloor, setEditFloor] = useState('');
+  const [editArea, setEditArea] = useState('');
 
   // Delete unit state
   const [deleteUnitTarget, setDeleteUnitTarget] = useState<Unit | null>(null);
@@ -64,7 +55,7 @@ export const BuildingsUnitsPage: React.FC = () => {
   // Assign Owner state
   const [assignOwnerUnit, setAssignOwnerUnit] = useState<Unit | null>(null);
   const [selectedOwnerMemberId, setSelectedOwnerMemberId] = useState('');
-  const [ownerShareInput, setOwnerShareInput] = useState(5.0);
+  const [ownerShareInput, setOwnerShareInput] = useState('');
 
   // Assign Resident state
   const [assignResidentUnit, setAssignResidentUnit] = useState<Unit | null>(null);
@@ -73,10 +64,7 @@ export const BuildingsUnitsPage: React.FC = () => {
   // Details unit state
   const [detailsUnit, setDetailsUnit] = useState<Unit | null>(null);
 
-  const isManagerOrOwner =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const canEditUnits = activeWorkspace?.permissions?.includes('workspace:edit') === true;
 
   const filteredUnits = units.filter((u) => {
     return (
@@ -88,35 +76,26 @@ export const BuildingsUnitsPage: React.FC = () => {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!unitNumber) return;
+    if (!unitNumber.trim() || !Number.isInteger(Number(floor)) || !Number(floor) || !Number.isFinite(Number(areaSqFt)) || Number(areaSqFt) <= 0) return;
 
     await addUnit({
       buildingId: activeWorkspace.id,
       unitNumber,
-      floor: parseInt(floor, 10) || 1,
-      type,
-      areaSqFt: parseInt(areaSqFt, 10) || 800,
-      ownershipSharePercentage: parseFloat(ownershipSharePercentage) || 5.0,
-      residentName: residentName || 'Vacant',
-      ownerName: ownerName || 'Unassigned',
-      status: residentName ? 'OCCUPIED' : 'VACANT',
-      currentMonthlyDues: parseFloat(currentMonthlyDues) || 180,
+      floor: Number(floor),
+      areaSqFt: Number(areaSqFt),
     });
 
     setIsModalOpen(false);
     setUnitNumber('');
-    setResidentName('');
-    setOwnerName('');
+    setFloor('');
+    setAreaSqFt('');
   };
 
   const openEdit = (u: Unit) => {
     setEditUnit(u);
     setEditNumber(u.unitNumber);
-    setEditFloor(u.floor);
-    setEditType(u.type);
-    setEditArea(u.areaSqFt);
-    setEditShare(u.ownershipSharePercentage);
-    setEditDues(u.currentMonthlyDues);
+    setEditFloor(u.floor == null ? '' : String(u.floor));
+    setEditArea(u.areaSqFt == null ? '' : String(u.areaSqFt));
   };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
@@ -124,11 +103,8 @@ export const BuildingsUnitsPage: React.FC = () => {
     if (!editUnit) return;
     await updateUnit(editUnit.id, {
       unitNumber: editNumber,
-      floor: editFloor,
-      type: editType,
-      areaSqFt: editArea,
-      ownershipSharePercentage: editShare,
-      currentMonthlyDues: editDues,
+      floor: Number(editFloor),
+      areaSqFt: Number(editArea),
     });
     setEditUnit(null);
   };
@@ -145,7 +121,7 @@ export const BuildingsUnitsPage: React.FC = () => {
     const member = members.find((m) => m.id === selectedOwnerMemberId || m.userId === selectedOwnerMemberId);
     await assignOwnership(assignOwnerUnit.id, {
       ownerId: member?.userId || selectedOwnerMemberId,
-      ownershipShare: ownerShareInput,
+      ownershipShare: Number(ownerShareInput),
     });
     setAssignOwnerUnit(null);
     setSelectedOwnerMemberId('');
@@ -174,7 +150,7 @@ export const BuildingsUnitsPage: React.FC = () => {
             Unit register, ownership shares, resident assignments, and assessment quotas for {activeWorkspace.name}
           </p>
         </div>
-        {isManagerOrOwner && (
+        {canEditUnits && (
           <Button
             variant="primary"
             icon={<Plus className="w-4 h-4" />}
@@ -224,19 +200,19 @@ export const BuildingsUnitsPage: React.FC = () => {
                     Floor {u.floor} • <Badge variant="neutral" size="sm">{u.type}</Badge>
                   </td>
                   <td className="py-3.5 px-4 font-mono text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                    {u.areaSqFt} sq ft
+                    {u.areaSqFt == null ? 'Unavailable' : `${u.areaSqFt} sq m`}
                   </td>
                   <td className="py-3.5 px-4 font-semibold text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                    {u.ownershipSharePercentage.toFixed(2)}%
+                    {u.ownershipSharePercentage == null ? 'Unavailable' : `${u.ownershipSharePercentage.toFixed(2)}%`}
                   </td>
                   <td className="py-3.5 px-4 font-medium text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                    {u.residentName}
+                    {u.residentName ?? 'Unavailable'}
                   </td>
                   <td className="py-3.5 px-4 text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                    {u.ownerName}
+                    {u.ownerName ?? 'Unavailable'}
                   </td>
                   <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                    ${u.currentMonthlyDues.toFixed(2)}/mo
+                    {u.currentMonthlyDues == null ? 'Unavailable' : `$${u.currentMonthlyDues.toFixed(2)}/mo`}
                   </td>
                   <td className="py-3.5 px-4">
                     <Badge
@@ -265,7 +241,7 @@ export const BuildingsUnitsPage: React.FC = () => {
                         <Eye className="w-3.5 h-3.5" />
                       </Button>
 
-                      {isManagerOrOwner && (
+                      {canEditUnits && (
                         <>
                           <Button
                             variant="ghost"
@@ -287,7 +263,7 @@ export const BuildingsUnitsPage: React.FC = () => {
                             onClick={() => {
                               setAssignOwnerUnit(u);
                               setSelectedOwnerMemberId('');
-                              setOwnerShareInput(u.ownershipSharePercentage || 5.0);
+                              setOwnerShareInput(u.ownershipSharePercentage == null ? '' : String(u.ownershipSharePercentage));
                             }}
                           >
                             <Key className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
@@ -326,7 +302,7 @@ export const BuildingsUnitsPage: React.FC = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title="Register Building Unit"
-        description="Add a residential or commercial condominium parcel"
+        description="Add a condominium unit using its unit number, floor, and area."
       >
         <form onSubmit={handleAdd} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -346,62 +322,13 @@ export const BuildingsUnitsPage: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Apartment Type"
-              value={type}
-              onChange={(e) => setType(e.target.value as any)}
-            >
-              <option value="Studio">Studio</option>
-              <option value="1BR">1 Bedroom</option>
-              <option value="2BR">2 Bedroom</option>
-              <option value="3BR">3 Bedroom</option>
-              <option value="Penthouse">Penthouse</option>
-              <option value="Commercial">Commercial Space</option>
-            </Select>
-
+          <div>
             <Input
-              label="Area (Sq Ft)"
+              label="Area (square meters)"
               type="number"
               value={areaSqFt}
               onChange={(e) => setAreaSqFt(e.target.value)}
               required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Ownership Share (% of HOA)"
-              type="number"
-              step="0.01"
-              value={ownershipSharePercentage}
-              onChange={(e) => setOwnershipSharePercentage(e.target.value)}
-              required
-            />
-
-            <Input
-              label="Monthly Dues ($)"
-              type="number"
-              step="0.01"
-              value={currentMonthlyDues}
-              onChange={(e) => setCurrentMonthlyDues(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Current Resident Name"
-              placeholder="e.g. Elena Vance"
-              value={residentName}
-              onChange={(e) => setResidentName(e.target.value)}
-            />
-
-            <Input
-              label="Title Deed Owner"
-              placeholder="e.g. Vance Family Trust"
-              value={ownerName}
-              onChange={(e) => setOwnerName(e.target.value)}
             />
           </div>
 
@@ -421,7 +348,7 @@ export const BuildingsUnitsPage: React.FC = () => {
         isOpen={!!editUnit}
         onClose={() => setEditUnit(null)}
         title={`Edit Unit #${editUnit?.unitNumber || ''}`}
-        description="Update layout, area, and monthly quota"
+        description="Update the unit number, floor, or area."
       >
         <form onSubmit={handleEditSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -435,50 +362,17 @@ export const BuildingsUnitsPage: React.FC = () => {
               label="Floor Level"
               type="number"
               value={editFloor}
-              onChange={(e) => setEditFloor(Number(e.target.value) || 1)}
+              onChange={(e) => setEditFloor(e.target.value)}
               required
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Apartment Type"
-              value={editType}
-              onChange={(e) => setEditType(e.target.value as any)}
-            >
-              <option value="Studio">Studio</option>
-              <option value="1BR">1 Bedroom</option>
-              <option value="2BR">2 Bedroom</option>
-              <option value="3BR">3 Bedroom</option>
-              <option value="Penthouse">Penthouse</option>
-              <option value="Commercial">Commercial Space</option>
-            </Select>
-
+          <div>
             <Input
-              label="Area (Sq Ft)"
+              label="Area (square meters)"
               type="number"
               value={editArea}
-              onChange={(e) => setEditArea(Number(e.target.value) || 800)}
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Ownership Share (%)"
-              type="number"
-              step="0.01"
-              value={editShare}
-              onChange={(e) => setEditShare(Number(e.target.value) || 5.0)}
-              required
-            />
-
-            <Input
-              label="Monthly Dues ($)"
-              type="number"
-              step="0.01"
-              value={editDues}
-              onChange={(e) => setEditDues(Number(e.target.value) || 180)}
+              onChange={(e) => setEditArea(e.target.value)}
               required
             />
           </div>
@@ -558,7 +452,7 @@ export const BuildingsUnitsPage: React.FC = () => {
             type="number"
             step="0.01"
             value={ownerShareInput}
-            onChange={(e) => setOwnerShareInput(parseFloat(e.target.value) || 5.0)}
+            onChange={(e) => setOwnerShareInput(e.target.value)}
             required
           />
 
@@ -623,19 +517,19 @@ export const BuildingsUnitsPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-4 p-4 rounded-xl bg-[#F3F5F2] dark:bg-[#1D2A23] border border-[#E3EAE4] dark:border-[#354A3D]">
               <div>
                 <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Layout</p>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.type} (Floor {detailsUnit.floor})</p>
+                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.type ?? 'Unavailable'} (Floor {detailsUnit.floor ?? 'Unavailable'})</p>
               </div>
               <div>
                 <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Area</p>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.areaSqFt} sq ft</p>
+                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.areaSqFt == null ? 'Unavailable' : `${detailsUnit.areaSqFt} sq m`}</p>
               </div>
               <div>
                 <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Ownership Share</p>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.ownershipSharePercentage.toFixed(2)}%</p>
+                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.ownershipSharePercentage == null ? 'Unavailable' : `${detailsUnit.ownershipSharePercentage.toFixed(2)}%`}</p>
               </div>
               <div>
                 <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Monthly Assessment Dues</p>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">${detailsUnit.currentMonthlyDues.toFixed(2)}/mo</p>
+                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.currentMonthlyDues == null ? 'Unavailable' : `$${detailsUnit.currentMonthlyDues.toFixed(2)}/mo`}</p>
               </div>
             </div>
 
@@ -643,7 +537,7 @@ export const BuildingsUnitsPage: React.FC = () => {
               <div className="flex items-center justify-between p-3 rounded-lg bg-black/[0.02] dark:bg-white/[0.02] border border-[#E3EAE4] dark:border-[#354A3D]">
                 <div>
                   <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Primary Occupant</p>
-                  <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.residentName}</p>
+                  <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.residentName ?? 'Unavailable'}</p>
                 </div>
                 <Badge variant={detailsUnit.status === 'OCCUPIED' ? 'success' : 'neutral'} size="sm">
                   {detailsUnit.status}
@@ -653,7 +547,7 @@ export const BuildingsUnitsPage: React.FC = () => {
               <div className="flex items-center justify-between p-3 rounded-lg bg-black/[0.02] dark:bg-white/[0.02] border border-[#E3EAE4] dark:border-[#354A3D]">
                 <div>
                   <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Title Deed Owner</p>
-                  <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.ownerName}</p>
+                  <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{detailsUnit.ownerName ?? 'Unavailable'}</p>
                 </div>
                 <Badge variant="accent" size="sm">Owner on Deed</Badge>
               </div>

@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -17,6 +18,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import { WorkspacesService } from './workspaces.service.js';
@@ -24,6 +26,7 @@ import { CreateWorkspaceDto } from './dto/create-workspace.dto.js';
 import { UpdateWorkspaceDto } from './dto/update-workspace.dto.js';
 import { UpdateWorkspaceStatusDto } from './dto/update-workspace-status.dto.js';
 import { TransferOwnershipDto } from './dto/transfer-ownership.dto.js';
+import { DiscoverWorkspacesDto } from './dto/discover-workspaces.dto.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 
@@ -43,10 +46,10 @@ export class WorkspacesController {
   })
   @ApiCreatedResponse({ description: 'Workspace created successfully' })
   async create(
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: { id: string; isPlatformAdmin: boolean; onboardingJourney?: string | null },
     @Body() dto: CreateWorkspaceDto,
   ) {
-    const workspace = await this.workspacesService.create(userId, dto);
+    const workspace = await this.workspacesService.create(user.id, dto, user.isPlatformAdmin, user.onboardingJourney);
     return { workspace };
   }
 
@@ -56,6 +59,38 @@ export class WorkspacesController {
   async findAll(@CurrentUser('id') userId: string) {
     const workspaces = await this.workspacesService.findAllForUser(userId);
     return { workspaces };
+  }
+
+  @Get('discovery')
+  @ApiOperation({
+    summary: 'Discover active workspaces that opted in to discovery',
+  })
+  @ApiQuery({ type: DiscoverWorkspacesDto })
+  @ApiOkResponse({
+    description: 'Paginated public workspace summaries',
+  })
+  async discover(
+    @Query() query: DiscoverWorkspacesDto,
+    @CurrentUser() user: { isPlatformAdmin: boolean; onboardingJourney?: string | null },
+  ) {
+    return this.workspacesService.discover(query, user.onboardingJourney, user.isPlatformAdmin);
+  }
+
+  @Get(':id/public')
+  @ApiOperation({
+    summary: 'Get the safe public projection of a discoverable workspace',
+  })
+  @ApiParam({ name: 'id', description: 'Workspace ID' })
+  @ApiOkResponse({ description: 'Public workspace details retrieved' })
+  async findPublicDetails(
+    @Param('id') id: string,
+    @CurrentUser() user: { isPlatformAdmin: boolean },
+  ) {
+    const workspace = await this.workspacesService.findPublicDetails(
+      id,
+      user.isPlatformAdmin,
+    );
+    return { workspace };
   }
 
   @Get(':id')

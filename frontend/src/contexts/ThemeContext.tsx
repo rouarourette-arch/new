@@ -40,7 +40,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     async function loadBackendTheme() {
       if (!apiClient.getToken()) return;
       try {
-        const res = await apiClient.get<{ settings?: { theme?: string } }>('/users/me/settings').catch(() => null);
+        const res = await apiClient.get<{ settings?: { theme?: string } }>('/users/me/settings').catch((): null => null);
         const backendTheme = res?.settings?.theme;
         if (
           isMounted &&
@@ -84,7 +84,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
 
     mediaQuery.addEventListener('change', listener);
-    return () => mediaQuery.removeEventListener('change', listener);
+    return () => { mediaQuery.removeEventListener('change', listener); };
   }, [themePreference]);
 
   const setThemePreference = (pref: ThemePreference) => {

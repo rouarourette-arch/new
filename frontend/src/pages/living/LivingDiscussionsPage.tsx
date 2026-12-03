@@ -62,7 +62,7 @@ export const LivingDiscussionsPage: React.FC = () => {
   const isManager =
     currentUser?.role === 'WORKSPACE_OWNER' ||
     currentUser?.role === 'WORKSPACE_MANAGER' ||
-    currentUser?.role === 'PLATFORM_ADMIN';
+    currentUser?.isPlatformAdmin === true;
 
   // Active Selected Discussion (Detail View)
   const [activeDiscussion, setActiveDiscussion] = useState<DiscussionTopic | null>(null);
@@ -249,7 +249,7 @@ export const LivingDiscussionsPage: React.FC = () => {
     return matchesSearch;
   });
 
-  const getCategoryBadgeVariant = (cat: string) => {
+  const getCategoryBadgeVariant = (cat: string): 'danger' | 'warning' | 'success' | 'neutral' | 'primary' => {
     switch (cat.toUpperCase()) {
       case 'RULES':
         return 'danger';
@@ -258,11 +258,11 @@ export const LivingDiscussionsPage: React.FC = () => {
       case 'SOCIAL':
         return 'success';
       case 'MAINTENANCE':
-        return 'secondary';
+        return 'neutral';
       case 'IDEAS':
         return 'primary';
       default:
-        return 'secondary';
+        return 'neutral';
     }
   };
 

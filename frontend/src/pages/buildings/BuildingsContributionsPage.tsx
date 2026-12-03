@@ -36,7 +36,6 @@ export const BuildingsContributionsPage: React.FC = () => {
     payments,
     recordPayment,
     activeWorkspace,
-    currentUser,
     units,
   } = useData();
 
@@ -68,10 +67,9 @@ export const BuildingsContributionsPage: React.FC = () => {
   const [paymentRef, setPaymentRef] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
 
-  const isManagerOrOwner =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const canCreateExpense = activeWorkspace?.permissions?.includes('expenses:create') === true;
+  const canEditExpenses = activeWorkspace?.permissions?.includes('expenses:edit_all') === true;
+  const canRecordPayments = activeWorkspace?.permissions?.includes('payments:record') === true;
 
   // Metrics
   const totalExpensesAmount = buildingExpenses.reduce((acc, curr) => acc + curr.amount, 0);
@@ -170,7 +168,7 @@ export const BuildingsContributionsPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isManagerOrOwner && (
+          {canCreateExpense && (
             <Button
               variant="primary"
               icon={<Plus className="w-4 h-4" />}
@@ -328,13 +326,13 @@ export const BuildingsContributionsPage: React.FC = () => {
                       ${exp.amount.toFixed(2)}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                      {exp.contributionsCount || units.length} parcels
+                      {exp.contributionsCount == null ? 'Contribution count unavailable' : `${exp.contributionsCount} parcels`}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                      ${(exp.totalCollected || 0).toFixed(2)}
+                      {exp.totalCollected == null ? 'Collection total unavailable' : `$${exp.totalCollected.toFixed(2)}`}
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      {isManagerOrOwner && (
+                      {canEditExpenses && (
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
                             variant="ghost"
@@ -412,7 +410,7 @@ export const BuildingsContributionsPage: React.FC = () => {
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        {!isPaid ? (
+                        {!isPaid && canRecordPayments ? (
                           <Button
                             variant="secondary"
                             size="sm"
@@ -455,13 +453,13 @@ export const BuildingsContributionsPage: React.FC = () => {
                 {filteredPayments.map((p) => (
                   <tr key={p.id} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors">
                     <td className="py-3.5 px-4 font-mono text-xs font-semibold text-[#234B3A] dark:text-[#8FAF9A]">
-                      RCP-{p.id.substring(0, 6).toUpperCase()}
+                            {p.id}
                     </td>
                     <td className="py-3.5 px-4 text-xs font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                      {p.apartmentNumber ? `Unit #${p.apartmentNumber}` : 'General Assessment'}
+                      {p.apartmentNumber ? `Unit #${p.apartmentNumber}` : 'Unit not provided'}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                      {p.expenseTitle || 'Monthly Operating Dues'}
+                      {p.expenseTitle || 'Associated expense not provided'}
                     </td>
                     <td className="py-3.5 px-4">
                       <Badge variant="neutral" size="sm">
@@ -469,7 +467,7 @@ export const BuildingsContributionsPage: React.FC = () => {
                       </Badge>
                     </td>
                     <td className="py-3.5 px-4 text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                      {p.paymentDate}
+                        {p.paymentDate || 'Date not provided'}
                     </td>
                     <td className="py-3.5 px-4 font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-400 text-right">
                       ${p.amount.toFixed(2)}

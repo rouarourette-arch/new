@@ -36,7 +36,6 @@ export const BuildingsMaintenancePage: React.FC = () => {
     createIntervention,
     updateIntervention,
     activeWorkspace,
-    currentUser,
     units,
   } = useData();
 
@@ -46,7 +45,6 @@ export const BuildingsMaintenancePage: React.FC = () => {
   // Submit Request Modal (Resident or Manager)
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
   const [reqTitle, setReqTitle] = useState('');
-  const [reqLocation, setReqLocation] = useState('Common Area');
   const [reqPriority, setReqPriority] = useState<BuildingMaintenanceTicket['priority']>('MEDIUM');
   const [reqCategory, setReqCategory] = useState('PLUMBING');
   const [reqUnitId, setReqUnitId] = useState('');
@@ -68,11 +66,12 @@ export const BuildingsMaintenancePage: React.FC = () => {
   const [newProgress, setNewProgress] = useState(50);
   const [newStatus, setNewStatus] = useState('IN_PROGRESS');
 
-  const isProvider = currentUser.role === 'PROVIDER';
-  const isManagerOrOwner =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const permissions = new Set(activeWorkspace?.permissions ?? []);
+  const canSubmitRequest = permissions.has('maintenance:submit');
+  const canViewRequests = permissions.has('maintenance:view');
+  const canProcessRequests = permissions.has('maintenance:process');
+  const canAssignInterventions = permissions.has('interventions:assign');
+  const canUpdateInterventions = permissions.has('interventions:update');
 
   const handleCreateRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,17 +79,18 @@ export const BuildingsMaintenancePage: React.FC = () => {
 
     await addTicket({
       title: reqTitle,
-      buildingName: activeWorkspace.name,
-      location: reqLocation,
+      buildingName: activeWorkspace?.name,
       priority: reqPriority,
+      category: reqCategory,
+      apartmentId: reqUnitId || undefined,
       status: 'NEW',
       description: reqDesc,
-      estimatedCost: 150,
     });
 
     setIsSubmitModalOpen(false);
     setReqTitle('');
     setReqDesc('');
+    setReqUnitId('');
   };
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
@@ -108,7 +108,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
     await createIntervention({
       maintenanceRequestId: dispatchTicket.id,
       serviceProviderId: dispatchProviderId,
-      instructions: dispatchInstructions || `Service dispatch for ticket ${dispatchTicket.ticketNumber}`,
+      instructions: dispatchInstructions,
       plannedDate: dispatchPlannedDate,
     });
 
@@ -135,6 +135,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
   const getPriorityBadge = (p: string) => {
     switch (p) {
       case 'CRITICAL':
+      case 'URGENT':
       case 'HIGH':
         return <Badge variant="danger" size="sm" dot>{p}</Badge>;
       case 'MEDIUM':
@@ -152,9 +153,15 @@ export const BuildingsMaintenancePage: React.FC = () => {
         return <Badge variant="warning" size="sm">In Progress</Badge>;
       case 'DISPATCHED':
       case 'ACCEPTED':
-        return <Badge variant="primary" size="sm">Dispatched</Badge>;
+        return <Badge variant="primary" size="sm">Accepted</Badge>;
+      case 'PENDING':
       case 'NEW':
-        return <Badge variant="info" size="sm">New Request</Badge>;
+        return <Badge variant="info" size="sm">Pending</Badge>;
+      case 'UNDER_REVIEW':
+        return <Badge variant="warning" size="sm">Under review</Badge>;
+      case 'REJECTED':
+      case 'CLOSED':
+        return <Badge variant="neutral" size="sm">{s.replace(/_/g, ' ')}</Badge>;
       default:
         return <Badge variant="neutral" size="sm">{s}</Badge>;
     }
@@ -171,18 +178,18 @@ export const BuildingsMaintenancePage: React.FC = () => {
             Work order lifecycle, service contractor dispatch, and repairs tracking in {activeWorkspace.name}
           </p>
         </div>
-        <Button
+        {canSubmitRequest && <Button
           variant="primary"
           icon={<Plus className="w-4 h-4" />}
           onClick={() => setIsSubmitModalOpen(true)}
         >
           Submit Maintenance Request
-        </Button>
+        </Button>}
       </div>
 
       {/* Tabs */}
       <div className="flex border-b border-[#E3EAE4] dark:border-[#354A3D]">
-        <button
+        {canViewRequests && <button
           onClick={() => setActiveTab('TICKETS')}
           className={`pb-3 px-4 font-semibold text-sm border-b-2 transition-colors ${
             activeTab === 'TICKETS'
@@ -191,8 +198,8 @@ export const BuildingsMaintenancePage: React.FC = () => {
           }`}
         >
           Maintenance Requests & Tickets ({tickets.length})
-        </button>
-        <button
+        </button>}
+        {canUpdateInterventions && <button
           onClick={() => setActiveTab('INTERVENTIONS')}
           className={`pb-3 px-4 font-semibold text-sm border-b-2 transition-colors ${
             activeTab === 'INTERVENTIONS'
@@ -201,19 +208,20 @@ export const BuildingsMaintenancePage: React.FC = () => {
           }`}
         >
           Contractor Interventions Queue ({interventions.length})
-        </button>
+        </button>}
       </div>
 
       {/* TAB 1: TICKETS */}
-      {activeTab === 'TICKETS' && (
+      {activeTab === 'TICKETS' && canViewRequests && (
         <div className="space-y-4">
           <Tabs
             activeTab={selectedStatus}
             onChange={setSelectedStatus}
             tabs={[
               { id: 'ALL', label: 'All Tickets', count: tickets.length },
-              { id: 'NEW', label: 'New / Pending Review' },
-              { id: 'DISPATCHED', label: 'Dispatched' },
+              { id: 'PENDING', label: 'Pending Review' },
+              { id: 'UNDER_REVIEW', label: 'Under Review' },
+              { id: 'ACCEPTED', label: 'Accepted' },
               { id: 'IN_PROGRESS', label: 'In Progress' },
               { id: 'COMPLETED', label: 'Resolved' },
             ]}
@@ -237,9 +245,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                     <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
                       {tkt.title}
                     </h3>
-                    <p className="text-xs text-[#234B3A] dark:text-[#8FAF9A] font-medium mt-0.5">
-                      Location: {tkt.location}
-                    </p>
+                    {tkt.location && <p className="text-xs text-[#234B3A] dark:text-[#8FAF9A] font-medium mt-0.5">Location: {tkt.location}</p>}
                     <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] mt-1 leading-relaxed">
                       {tkt.description}
                     </p>
@@ -262,7 +268,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                     Opened {tkt.createdAt}
                   </span>
                   <div className="flex items-center gap-2">
-                    {isManagerOrOwner && tkt.status === 'NEW' && (
+                    {canProcessRequests && (tkt.status === 'PENDING' || tkt.status === 'UNDER_REVIEW') && (
                       <>
                         <Button
                           variant="outline"
@@ -289,7 +295,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                       </>
                     )}
 
-                    {isManagerOrOwner && (tkt.status === 'NEW' || tkt.status === 'TRIAGED' || tkt.status === 'IN_PROGRESS') && (
+                    {canAssignInterventions && tkt.status === 'ACCEPTED' && (
                       <Button
                         variant="secondary"
                         size="sm"
@@ -303,7 +309,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                       </Button>
                     )}
 
-                    {tkt.status !== 'COMPLETED' ? (
+                    {canProcessRequests && tkt.status !== 'COMPLETED' ? (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -324,7 +330,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
       )}
 
       {/* TAB 2: INTERVENTIONS */}
-      {activeTab === 'INTERVENTIONS' && (
+      {activeTab === 'INTERVENTIONS' && canUpdateInterventions && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {interventions.map((intv) => (
@@ -332,10 +338,10 @@ export const BuildingsMaintenancePage: React.FC = () => {
                 <div className="flex items-start justify-between">
                   <div>
                     <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                      {intv.maintenanceRequest?.title || 'Contractor Intervention'}
+                      {intv.maintenanceRequest?.title || 'Maintenance request title unavailable'}
                     </h3>
                     <p className="text-xs text-[#234B3A] dark:text-[#8FAF9A] font-semibold mt-0.5">
-                      Vendor: {intv.serviceProvider?.name || (intv.serviceProvider as any)?.companyName || 'Assigned Technician'}
+                      Vendor: {intv.serviceProvider?.name || 'Provider name unavailable'}
                     </p>
                   </div>
                   <Badge variant={intv.status === 'COMPLETED' ? 'success' : 'warning'} size="sm">
@@ -367,7 +373,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                 </div>
 
                 <div className="pt-2 flex justify-end gap-2">
-                  {(isProvider || isManagerOrOwner) && (
+                  {canUpdateInterventions && (
                     <Button
                       variant="secondary"
                       size="sm"
@@ -390,7 +396,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
 
       {/* Submit Maintenance Request Modal */}
       <Modal
-        isOpen={isSubmitModalOpen}
+        isOpen={isSubmitModalOpen && canSubmitRequest}
         onClose={() => setIsSubmitModalOpen(false)}
         title="Submit Maintenance Request"
         description="Report a physical defect, leak, breakdown, or required repair"
@@ -404,14 +410,16 @@ export const BuildingsMaintenancePage: React.FC = () => {
             required
           />
 
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Location / Area"
-              placeholder="e.g. Unit 302 or Common Hallway Floor 3"
-              value={reqLocation}
-              onChange={(e) => setReqLocation(e.target.value)}
-              required
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Select label="Apartment (optional)" value={reqUnitId} onChange={(e) => setReqUnitId(e.target.value)}>
+              <option value="">Common area / no apartment</option>
+              {units.map((unit) => <option key={unit.id} value={unit.id}>Unit {unit.unitNumber}</option>)}
+            </Select>
+            <Select label="Issue Category" value={reqCategory} onChange={(e) => setReqCategory(e.target.value)}>
+              {['PLUMBING', 'ELECTRICAL', 'HVAC', 'STRUCTURAL', 'ELEVATOR', 'CLEANING', 'GENERAL'].map((category) => <option key={category} value={category}>{category.replace(/_/g, ' ')}</option>)}
+            </Select>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select
               label="Priority Level"
               value={reqPriority}
@@ -420,7 +428,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
               <option value="LOW">Low - Routine</option>
               <option value="MEDIUM">Medium - Normal</option>
               <option value="HIGH">High - Urgent</option>
-              <option value="CRITICAL">Critical - Immediate Hazard</option>
+              <option value="URGENT">Urgent - Immediate Hazard</option>
             </Select>
           </div>
 
@@ -505,7 +513,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
               <option value="">-- Choose Contractor --</option>
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.category})
+                  {p.name}{p.category ? ` (${p.category})` : ''}
                 </option>
               ))}
             </select>
@@ -516,12 +524,12 @@ export const BuildingsMaintenancePage: React.FC = () => {
                 <div className="mt-2.5 p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#202E27] border border-[#E3EAE4] dark:border-[#354A3D] text-xs space-y-1">
                   <div className="flex items-center justify-between font-semibold text-[#202B25] dark:text-[#F1F4F0]">
                     <span>{selectedProv.name}</span>
-                    <span className="text-emerald-600 dark:text-emerald-400 font-mono">${selectedProv.hourlyRate}/hr</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-mono">{selectedProv.hourlyRate == null ? 'Rate not provided' : `$${selectedProv.hourlyRate}/hr`}</span>
                   </div>
                   <p className="text-[#78847C] dark:text-[#B1BDB4]">Contact: {selectedProv.contactPerson}</p>
                   <div className="flex items-center gap-3 text-[#78847C] dark:text-[#B1BDB4] pt-1">
-                    <span>📞 {selectedProv.phone}</span>
-                    <span>✉️ {selectedProv.email}</span>
+                    {selectedProv.phone && <span>📞 {selectedProv.phone}</span>}
+                    {selectedProv.email && <span>✉️ {selectedProv.email}</span>}
                   </div>
                 </div>
               );

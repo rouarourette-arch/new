@@ -2,41 +2,34 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity,
+  Lock,
   Server,
-  Globe,
   ShieldCheck,
   Users,
   Building2,
   Home,
   Layers,
   ArrowRight,
-  Lock,
-  UserCheck,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { StatCard } from '../../components/ui/StatCard';
-import { BarChart } from '../../components/charts/BarChart';
 import { useData } from '../../contexts/DataContext';
+import { adminService } from '../../services/adminService';
 
 export const AdminMonitoringPage: React.FC = () => {
-  const { workspaces, platformUsers, tenants, auditLogs } = useData();
+  const { platformUsers, tenants, auditLogs } = useData();
   const navigate = useNavigate();
-
-  const totalUsers = platformUsers.length > 0 ? platformUsers.length : 14;
-  const totalWorkspaces = workspaces.length > 0 ? workspaces.length : 3;
-  const livingCount = workspaces.filter((w) => w.type === 'LIVING').length || 1;
-  const buildingCount = workspaces.filter((w) => w.type === 'BUILDING').length || 2;
-
-  const serverLatencyData = [
-    { label: '00:00', value: 24 },
-    { label: '04:00', value: 22 },
-    { label: '08:00', value: 38 },
-    { label: '12:00', value: 45 },
-    { label: '16:00', value: 41 },
-    { label: '20:00', value: 28 },
-  ];
+  const [stats, setStats] = React.useState<Record<string, unknown> | null>(null);
+  const [statsError, setStatsError] = React.useState(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    adminService.getStats().then((value) => { if (!cancelled) setStats(value); }).catch(() => { if (!cancelled) setStatsError(true); });
+    return () => { cancelled = true; };
+  }, []);
+  const statsUsers = stats?.users && typeof stats.users === 'object' ? stats.users as Record<string, unknown> : null;
+  const statsWorkspaces = stats?.workspaces && typeof stats.workspaces === 'object' ? stats.workspaces as Record<string, unknown> : null;
 
   return (
     <div className="space-y-6">
@@ -50,8 +43,8 @@ export const AdminMonitoringPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant="success" size="md" dot>
-            All Clusters Operational
+          <Badge variant={statsError ? 'warning' : 'neutral'} size="md" dot>
+            {statsError ? 'Monitoring unavailable' : stats ? 'Live platform status' : 'Loading platform status'}
           </Badge>
         </div>
       </div>
@@ -60,27 +53,25 @@ export const AdminMonitoringPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Total Platform Users"
-          value={totalUsers}
-          change="+12% MoM"
-          changeType="positive"
+          value={String(statsUsers?.total ?? 'Unavailable')}
           subtitle="Across all workspace partitions"
           icon={<Users className="w-5 h-5" />}
         />
         <StatCard
           title="Total Workspaces"
-          value={totalWorkspaces}
-          subtitle={`${livingCount} Living · ${buildingCount} Buildings`}
+          value={String(statsWorkspaces?.total ?? 'Unavailable')}
+          subtitle="Platform workspace count"
           icon={<Layers className="w-5 h-5" />}
         />
         <StatCard
           title="Living Communities"
-          value={livingCount}
+          value={String(statsWorkspaces?.households ?? 'Unavailable')}
           subtitle="Active shared households"
           icon={<Home className="w-5 h-5" />}
         />
         <StatCard
           title="Buildings & Condos"
-          value={buildingCount}
+          value={String(statsWorkspaces?.buildings ?? 'Unavailable')}
           subtitle="Residential associations"
           icon={<Building2 className="w-5 h-5" />}
         />
@@ -90,31 +81,26 @@ export const AdminMonitoringPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Fleet SLA Uptime"
-          value="99.98%"
-          change="30 Days"
-          changeType="positive"
-          subtitle="Zero critical downtime"
-          icon={<Activity className="w-5 h-5" />}
+          value="Unavailable"
+          subtitle="Backend uptime telemetry is not available."
+          icon={<Layers className="w-5 h-5" />}
         />
         <StatCard
           title="Avg Query Latency"
-          value="32 ms"
-          change="-4 ms"
-          changeType="positive"
-          subtitle="Regional cache hit rate 96%"
-          icon={<Server className="w-5 h-5" />}
+          value="Unavailable"
+          subtitle="Backend latency telemetry is not available."
+          icon={<Layers className="w-5 h-5" />}
         />
         <StatCard
           title="Active Multi-Tenants"
-          value={tenants.length || 42}
-          subtitle="Tenant partition clusters"
-          icon={<Globe className="w-5 h-5" />}
+          value={String(statsWorkspaces?.active ?? 'Unavailable')}
+          subtitle="Active workspaces"
+          icon={<Layers className="w-5 h-5" />}
         />
         <StatCard
           title="Security Perimeter"
-          value="100%"
-          changeType="positive"
-          subtitle="RBAC enforced & guarded"
+          value="Unavailable"
+          subtitle="Backend security status is not part of this metrics contract."
           icon={<ShieldCheck className="w-5 h-5" />}
         />
       </div>
@@ -128,20 +114,16 @@ export const AdminMonitoringPage: React.FC = () => {
                 API & Query Round-Trip Latency (ms)
               </h2>
               <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                Hourly median response times across multi-tenant gateway
+                Latency telemetry is not included in the verified admin metrics response.
               </p>
             </div>
             <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
-              Optimal (&lt; 50ms)
+              Unavailable
             </span>
           </div>
 
           <div className="pt-2">
-            <BarChart
-              data={serverLatencyData}
-              height={180}
-              primaryLabel="Latency (ms)"
-            />
+            <p className="py-12 text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">No latency telemetry is available.</p>
           </div>
         </Card>
 
@@ -160,7 +142,7 @@ export const AdminMonitoringPage: React.FC = () => {
               variant="outline"
               size="sm"
               className="w-full justify-between"
-              onClick={() => navigate('/admin/users')}
+              onClick={() => navigate('/app/admin/users')}
               icon={<Users className="w-4 h-4" />}
             >
               <span>Global User Directory</span>
@@ -170,7 +152,7 @@ export const AdminMonitoringPage: React.FC = () => {
               variant="outline"
               size="sm"
               className="w-full justify-between"
-              onClick={() => navigate('/admin/tenants')}
+              onClick={() => navigate('/app/admin/tenants')}
               icon={<Server className="w-4 h-4" />}
             >
               <span>Tenant Fleet Manager</span>
@@ -180,7 +162,7 @@ export const AdminMonitoringPage: React.FC = () => {
               variant="outline"
               size="sm"
               className="w-full justify-between"
-              onClick={() => navigate('/audit-logs')}
+              onClick={() => navigate('/app/audit-logs')}
               icon={<Lock className="w-4 h-4" />}
             >
               <span>Audit & Forensic Logs</span>
@@ -190,7 +172,7 @@ export const AdminMonitoringPage: React.FC = () => {
               variant="outline"
               size="sm"
               className="w-full justify-between"
-              onClick={() => navigate('/workspaces')}
+              onClick={() => navigate('/app/workspaces')}
               icon={<Layers className="w-4 h-4" />}
             >
               <span>All Workspaces Hub</span>
@@ -212,7 +194,7 @@ export const AdminMonitoringPage: React.FC = () => {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => navigate('/audit-logs')}
+            onClick={() => navigate('/app/audit-logs')}
             icon={<ArrowRight className="w-3.5 h-3.5" />}
             iconPosition="right"
           >

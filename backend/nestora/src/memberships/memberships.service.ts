@@ -1,67 +1,56 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import {
+  MembershipStatus,
+  Prisma,
+  WorkspaceStatus,
+} from '../../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UpdateMembershipDto } from './dto/update-membership.dto.js';
+
+const MEMBER_VIEW = {
+  id: true,
+  userId: true,
+  status: true,
+  joinedAt: true,
+  user: { select: { id: true, fullName: true, email: true, avatar: true, phone: true } },
+  role: {
+    select: {
+      id: true,
+      name: true,
+      isCustom: true,
+      permissions: { select: { id: true, code: true } },
+    },
+  },
+} satisfies Prisma.MembershipSelect;
 
 @Injectable()
 export class MembershipsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * List all members of a workspace
-   */
   async findAll(workspaceId: string) {
     const memberships = await this.prisma.membership.findMany({
       where: { workspaceId },
-      include: {
-        user: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            avatar: true,
-            phone: true,
-          },
-        },
-        role: {
-          select: {
-            id: true,
-            name: true,
-            isCustom: true,
-            permissions: {
-              select: {
-                id: true,
-                code: true,
-              },
-            },
-          },
-        },
-      },
+      select: MEMBER_VIEW,
       orderBy: [{ status: 'asc' }, { joinedAt: 'asc' }],
     });
-
-    return memberships.map((m) => ({
-      id: m.id,
-      userId: m.userId,
-      status: m.status,
-      joinedAt: m.joinedAt,
-      user: m.user,
-      role: {
-        id: m.role.id,
-        name: m.role.name,
-        isCustom: m.role.isCustom,
-        permissions: m.role.permissions.map((p) => p.code),
-      },
-    }));
+    return memberships.map((membership) => this.present(membership));
   }
 
-  /**
-   * Update member status or role
-   */
+  async findOne(workspaceId: string, memberId: string) {
+    const membership = await this.prisma.membership.findFirst({
+      where: { id: memberId, workspaceId },
+      select: MEMBER_VIEW,
+    });
+    if (!membership) throw new NotFoundException('Membership not found');
+    return this.present(membership);
+  }
+
   async update(
     workspaceId: string,
     memberId: string,
@@ -69,189 +58,271 @@ export class MembershipsService {
     dto: UpdateMembershipDto,
     isPlatformAdmin = false,
   ) {
-    const membership = await this.prisma.membership.findFirst({
-      where: {
-        id: memberId,
-        workspaceId,
-      },
-      include: { role: true },
-    });
-
-    if (!membership) {
-      throw new NotFoundException(`Membership ${memberId} not found in workspace`);
+    if (dto.status === undefined && dto.roleId === undefined) {
+      throw new BadRequestException('At least one membership change is required');
+    }
+    if (dto.status !== undefined && dto.roleId !== undefined) {
+      throw new BadRequestException('Change membership role and status in separate requests');
     }
 
-    // Users cannot change their own role unless platform admin
-    if (membership.userId === operatorUserId && !isPlatformAdmin && dto.roleId && dto.roleId !== membership.roleId) {
-      throw new BadRequestException('Workspace members cannot change their own role.');
-    }
-
-    // Protect workspace OWNER from status changes or demotion through generic update
-    if (membership.role.name === 'OWNER') {
-      if (dto.status && dto.status !== 'ACTIVE') {
-        throw new BadRequestException(
-          'Cannot suspend or change status of workspace OWNER. Transfer ownership first.',
-        );
-      }
-      if (dto.roleId && dto.roleId !== membership.roleId) {
-        throw new BadRequestException(
-          'Cannot change role of workspace OWNER via membership update. Use /transfer-ownership.',
-        );
-      }
-    }
-
-    // Role assignment validation
-    if (dto.roleId && dto.roleId !== membership.roleId) {
-      const targetRole = await this.prisma.role.findFirst({
-        where: {
-          id: dto.roleId,
-          OR: [{ workspaceId: null }, { workspaceId }],
+    return this.prisma.$transaction(async (tx) => {
+      const workspace = await tx.workspace.findUnique({
+        where: { id: workspaceId },
+        select: {
+          status: true,
+          building: { select: { workspaceId: true } },
+          household: { select: { workspaceId: true } },
         },
-        include: { permissions: true },
       });
-
-      if (!targetRole) {
-        throw new NotFoundException(`Role ${dto.roleId} not found`);
+      if (!workspace) throw new NotFoundException('Workspace not found');
+      if (workspace.status !== WorkspaceStatus.ACTIVE) {
+        throw new ConflictException('Only active workspaces can be managed');
+      }
+      if (Boolean(workspace.building) === Boolean(workspace.household)) {
+        throw new ConflictException('Workspace specialization is invalid');
       }
 
-      if (targetRole.name === 'OWNER') {
+      const membership = await tx.membership.findFirst({
+        where: { id: memberId, workspaceId },
+        include: { role: true, user: { select: { isActive: true } } },
+      });
+      if (!membership) {
+        throw new NotFoundException(`Membership ${memberId} not found in workspace`);
+      }
+      if (membership.status === MembershipStatus.LEFT) {
+        throw new ConflictException('LEFT memberships cannot be changed or restored');
+      }
+      if (membership.status !== MembershipStatus.ACTIVE &&
+        membership.status !== MembershipStatus.SUSPENDED) {
+        throw new ConflictException('Only active or suspended memberships can be managed');
+      }
+      if (membership.role.name === 'OWNER' &&
+        ((dto.status !== undefined && dto.status !== MembershipStatus.ACTIVE) ||
+          (dto.roleId !== undefined && dto.roleId !== membership.roleId))) {
         throw new BadRequestException(
-          'Cannot assign OWNER role directly. Use the /transfer-ownership endpoint.',
+          'Cannot suspend, remove, or change the workspace OWNER. Transfer ownership first.',
         );
       }
+      if (membership.userId === operatorUserId &&
+        dto.roleId !== undefined && dto.roleId !== membership.roleId) {
+        throw new BadRequestException('Members cannot change their own role');
+      }
 
-      // Check privilege escalation for the operator
-      if (!isPlatformAdmin) {
-        const operatorMembership = await this.prisma.membership.findUnique({
-          where: {
-            userId_workspaceId: { userId: operatorUserId, workspaceId },
-          },
-          include: {
-            role: {
-              include: { permissions: true },
-            },
-          },
+      const operator = isPlatformAdmin
+        ? null
+        : await tx.membership.findUnique({
+            where: { userId_workspaceId: { userId: operatorUserId, workspaceId } },
+            include: { role: { include: { permissions: true } } },
+          });
+      if (!isPlatformAdmin &&
+        (!operator || operator.status !== MembershipStatus.ACTIVE)) {
+        throw new ForbiddenException('Active workspace membership is required');
+      }
+
+      let targetRole: {
+        id: string;
+        name: string;
+        workspaceId: string | null;
+        permissions: { code: string }[];
+      } | null = null;
+      const roleChanged = dto.roleId !== undefined && dto.roleId !== membership.roleId;
+      const statusChanged = dto.status !== undefined && dto.status !== membership.status;
+      if (!roleChanged && !statusChanged) {
+        throw new BadRequestException('The membership already has the requested values');
+      }
+      if (roleChanged) {
+        if (membership.status !== MembershipStatus.ACTIVE) {
+          throw new ConflictException('Only active memberships can change roles');
+        }
+        if (!membership.user.isActive) {
+          throw new ConflictException('Inactive users cannot receive workspace roles');
+        }
+        if (!isPlatformAdmin && membership.userId !== operatorUserId &&
+          operator?.role.name !== 'OWNER' &&
+          !operator?.role.permissions.some((permission) => permission.code === 'roles:assign')) {
+          throw new ForbiddenException('Only the OWNER or a member with roles:assign may change roles');
+        }
+
+        targetRole = await tx.role.findFirst({
+          where: { id: dto.roleId!, OR: [{ workspaceId: null }, { workspaceId }] },
+          include: { permissions: true },
         });
-
-        if (operatorMembership && operatorMembership.role.name !== 'OWNER') {
-          const operatorPermissions = new Set(
-            operatorMembership.role.permissions.map((p) => p.code),
-          );
-          const targetPermissions = targetRole.permissions.map((p) => p.code);
-          const missing = targetPermissions.filter(
-            (code) => !operatorPermissions.has(code),
-          );
-
-          if (missing.length > 0) {
-            throw new ForbiddenException(
-              `Privilege escalation prevented: You cannot assign a role with permissions you do not possess (${missing.join(', ')})`,
-            );
+        if (!targetRole) throw new NotFoundException('Selected role is unavailable in this workspace');
+        if (targetRole.name === 'OWNER') {
+          throw new BadRequestException('Use the transfer-ownership endpoint to assign OWNER');
+        }
+        if (targetRole.name === 'PLATFORM_ADMIN' || targetRole.name === 'PROVIDER') {
+          throw new BadRequestException('This role is not assignable as workspace membership');
+        }
+        if (targetRole.permissions.some((permission) => permission.code.startsWith('admin:'))) {
+          throw new BadRequestException('Platform permissions cannot be assigned through workspace roles');
+        }
+        if (targetRole.name === 'MANAGER' && operator?.role.name !== 'OWNER') {
+          throw new ForbiddenException('Only the workspace OWNER may assign MANAGER');
+        }
+        if (membership.role.name === 'MANAGER' && targetRole.name !== 'MANAGER' &&
+          !isPlatformAdmin && operator?.role.name !== 'OWNER') {
+          throw new ForbiddenException('Only the workspace OWNER may demote a MANAGER');
+        }
+        if (targetRole.name === 'ROOMMATE' && !workspace.household) {
+          throw new BadRequestException('ROOMMATE is only valid in a LIVING workspace');
+        }
+        if (targetRole.name === 'RESIDENT' && !workspace.building) {
+          throw new BadRequestException('RESIDENT is only valid in a BUILDING workspace');
+        }
+        if (membership.role.name === 'MANAGER' && targetRole.name !== 'MANAGER') {
+          const defaultRoleName = workspace.building ? 'RESIDENT' : 'ROOMMATE';
+          if (targetRole.name !== defaultRoleName || targetRole.workspaceId !== null) {
+            throw new BadRequestException(`MANAGER must be demoted to ${defaultRoleName}`);
+          }
+        }
+        if (!isPlatformAdmin && operator?.role.name !== 'OWNER') {
+          const held = new Set(operator?.role.permissions.map((permission) => permission.code));
+          const missing = targetRole.permissions
+            .map((permission) => permission.code)
+            .filter((permission) => !held.has(permission));
+          if (missing.length) {
+            throw new ForbiddenException('Cannot assign a role with permissions you do not hold');
           }
         }
       }
-    }
 
-    const updated = await this.prisma.membership.update({
-      where: { id: memberId },
-      data: {
-        ...(dto.status ? { status: dto.status } : {}),
-        ...(dto.roleId ? { roleId: dto.roleId } : {}),
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            avatar: true,
-            phone: true,
-          },
+      if (dto.status !== undefined) {
+        if (dto.status === MembershipStatus.ACTIVE && membership.status !== MembershipStatus.ACTIVE &&
+          !membership.user.isActive) {
+          throw new ConflictException('Inactive users cannot be restored to active membership');
+        }
+        if (!isPlatformAdmin &&
+          operator?.role.name !== 'OWNER' &&
+          !operator?.role.permissions.some((permission) => permission.code === 'members:update_status')) {
+          throw new ForbiddenException('You are not authorized to change membership status');
+        }
+      }
+
+      await this.ensureActiveOwner(tx, workspaceId);
+      const updated = await tx.membership.update({
+        where: { id: memberId },
+        data: {
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(roleChanged ? { roleId: targetRole!.id } : {}),
         },
-        role: {
-          select: {
-            id: true,
-            name: true,
-            isCustom: true,
-            permissions: {
-              select: {
-                id: true,
-                code: true,
-              },
-            },
-          },
+        select: MEMBER_VIEW,
+      });
+
+      const action = roleChanged
+        ? (membership.role.name === 'MANAGER' && targetRole?.name !== 'MANAGER'
+            ? 'MEMBERSHIP_DEMOTED_FROM_MANAGER'
+            : targetRole?.name === 'MANAGER'
+              ? 'MEMBERSHIP_PROMOTED_TO_MANAGER'
+              : 'MEMBERSHIP_ROLE_ASSIGNED')
+        : dto.status === MembershipStatus.ACTIVE && membership.status === MembershipStatus.SUSPENDED
+          ? 'MEMBERSHIP_RESTORED'
+          : 'MEMBERSHIP_SUSPENDED';
+      await tx.auditLog.create({
+        data: { action, entityType: 'MEMBERSHIP', entityId: memberId, userId: operatorUserId, workspaceId },
+      });
+      await tx.notification.create({
+        data: {
+          userId: membership.userId,
+          workspaceId,
+          title: roleChanged ? 'Workspace role updated' : 'Membership status updated',
+          message: roleChanged
+            ? `Your workspace role changed from ${membership.role.name} to ${targetRole!.name}.`
+            : `Your workspace membership status changed to ${updated.status}.`,
+          type: 'MEMBERSHIP_UPDATED',
         },
-      },
+      });
+      return this.present(updated);
     });
-
-    await this.prisma.auditLog.create({
-      data: {
-        action: 'MEMBERSHIP_UPDATED',
-        entityType: 'MEMBERSHIP',
-        entityId: memberId,
-        userId: operatorUserId,
-        workspaceId,
-      },
-    });
-
-    return {
-      id: updated.id,
-      userId: updated.userId,
-      status: updated.status,
-      joinedAt: updated.joinedAt,
-      user: updated.user,
-      role: {
-        id: updated.role.id,
-        name: updated.role.name,
-        isCustom: updated.role.isCustom,
-        permissions: updated.role.permissions.map((p) => p.code),
-      },
-    };
   }
 
-  /**
-   * Remove a member from the workspace
-   */
   async remove(
     workspaceId: string,
     memberId: string,
     operatorUserId: string,
     isPlatformAdmin = false,
   ) {
-    const membership = await this.prisma.membership.findFirst({
+    return this.prisma.$transaction(async (tx) => {
+      const workspace = await tx.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { status: true },
+      });
+      if (!workspace) throw new NotFoundException('Workspace not found');
+      if (workspace.status !== WorkspaceStatus.ACTIVE) {
+        throw new ConflictException('Only active workspaces can be managed');
+      }
+      const membership = await tx.membership.findFirst({
+        where: { id: memberId, workspaceId },
+        include: { role: true },
+      });
+      if (!membership) throw new NotFoundException('Membership not found');
+      if (membership.status === MembershipStatus.LEFT) {
+        throw new ConflictException('Membership is already LEFT');
+      }
+      if (membership.role.name === 'OWNER') {
+        throw new BadRequestException('Cannot remove the workspace OWNER. Transfer ownership first.');
+      }
+      if (!isPlatformAdmin) {
+        const operator = await tx.membership.findUnique({
+          where: { userId_workspaceId: { userId: operatorUserId, workspaceId } },
+          include: { role: { include: { permissions: true } } },
+        });
+        if (!operator || operator.status !== MembershipStatus.ACTIVE ||
+          (operator.role.name !== 'OWNER' &&
+            !operator.role.permissions.some((permission) => permission.code === 'members:remove'))) {
+          throw new ForbiddenException('You are not authorized to remove workspace members');
+        }
+      }
+      await this.ensureActiveOwner(tx, workspaceId);
+      await tx.membership.update({ where: { id: memberId }, data: { status: MembershipStatus.LEFT } });
+      await tx.auditLog.create({
+        data: { action: 'MEMBER_REMOVED', entityType: 'MEMBERSHIP', entityId: memberId, userId: operatorUserId, workspaceId },
+      });
+      await tx.notification.create({
+        data: {
+          userId: membership.userId,
+          workspaceId,
+          title: 'Workspace membership ended',
+          message: 'Your membership in this workspace has ended.',
+          type: 'MEMBERSHIP_UPDATED',
+        },
+      });
+      return { message: 'Member successfully removed from workspace' };
+    });
+  }
+
+  private async ensureActiveOwner(tx: Prisma.TransactionClient, workspaceId: string) {
+    const ownerCount = await tx.membership.count({
       where: {
-        id: memberId,
         workspaceId,
-      },
-      include: { role: true },
-    });
-
-    if (!membership) {
-      throw new NotFoundException(`Membership ${memberId} not found`);
-    }
-
-    if (membership.role.name === 'OWNER') {
-      throw new BadRequestException(
-        'Cannot remove the workspace OWNER. Transfer ownership first.',
-      );
-    }
-
-    // Update status to LEFT (preserving relational records)
-    await this.prisma.membership.update({
-      where: { id: memberId },
-      data: { status: 'LEFT' },
-    });
-
-    await this.prisma.auditLog.create({
-      data: {
-        action: 'MEMBER_REMOVED',
-        entityType: 'MEMBERSHIP',
-        entityId: memberId,
-        userId: operatorUserId,
-        workspaceId,
+        status: MembershipStatus.ACTIVE,
+        role: { name: 'OWNER' },
+        user: { isActive: true },
       },
     });
+    if (ownerCount < 1) throw new ConflictException('Workspace must have an active OWNER');
+  }
 
-    return { message: 'Member successfully removed from workspace' };
+  private present(membership: {
+    id: string;
+    userId: string;
+    status: MembershipStatus;
+    joinedAt: Date | null;
+    user: { id: string; fullName: string; email: string; avatar: string | null; phone: string | null };
+    role: { id: string; name: string; isCustom: boolean; permissions: { id: string; code: string }[] };
+  }) {
+    return {
+      id: membership.id,
+      userId: membership.userId,
+      status: membership.status,
+      joinedAt: membership.joinedAt,
+      user: membership.user,
+      role: {
+        id: membership.role.id,
+        name: membership.role.name,
+        isCustom: membership.role.isCustom,
+        permissions: membership.role.permissions.map(({ code }) => code),
+      },
+    };
   }
 }
-

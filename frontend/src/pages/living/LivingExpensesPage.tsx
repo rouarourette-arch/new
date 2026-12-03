@@ -50,7 +50,7 @@ export const LivingExpensesPage: React.FC = () => {
     setPaidById(currentUser.id);
     setSplitType('EQUAL');
     setNotes('');
-    setParticipantIds(members.map((m) => m.id));
+    setParticipantIds(members.map((m) => m.userId));
     setCustomShares({});
     setFormError(null);
     setIsModalOpen(true);
@@ -66,7 +66,7 @@ export const LivingExpensesPage: React.FC = () => {
     setNotes(exp.notes || '');
 
     const currentPartIds = exp.splitWith.map((sw) => sw.memberId);
-    setParticipantIds(currentPartIds.length > 0 ? currentPartIds : members.map((m) => m.id));
+    setParticipantIds(currentPartIds.length > 0 ? currentPartIds : members.map((m) => m.userId));
 
     const initialShares: Record<string, string> = {};
     exp.splitWith.forEach((sw) => {
@@ -98,12 +98,12 @@ export const LivingExpensesPage: React.FC = () => {
       let remainder = Math.round((numAmount - share * participantIds.length) * 100) / 100;
 
       return participantIds.map((id, index) => {
-        const m = members.find((mem) => mem.id === id);
+        const m = members.find((mem) => mem.userId === id);
         // Add residual penny to first participant to guarantee penny-exact reconciliation
         const finalShare = index === 0 ? share + remainder : share;
         return {
           memberId: id,
-          memberName: m?.name || 'Roommate',
+          memberName: m?.name ?? 'Member unavailable',
           shareAmount: Math.round(finalShare * 100) / 100,
         };
       });
@@ -111,12 +111,12 @@ export const LivingExpensesPage: React.FC = () => {
 
     if (splitType === 'PERCENTAGE') {
       return participantIds.map((id) => {
-        const m = members.find((mem) => mem.id === id);
+        const m = members.find((mem) => mem.userId === id);
         const pct = parseFloat(customShares[id]) || 0;
         const shareAmount = Math.round(((numAmount * pct) / 100) * 100) / 100;
         return {
           memberId: id,
-          memberName: m?.name || 'Roommate',
+          memberName: m?.name ?? 'Member unavailable',
           shareAmount,
         };
       });
@@ -124,11 +124,11 @@ export const LivingExpensesPage: React.FC = () => {
 
     if (splitType === 'EXACT') {
       return participantIds.map((id) => {
-        const m = members.find((mem) => mem.id === id);
+        const m = members.find((mem) => mem.userId === id);
         const exact = parseFloat(customShares[id]) || 0;
         return {
           memberId: id,
-          memberName: m?.name || 'Roommate',
+          memberName: m?.name ?? 'Member unavailable',
           shareAmount: Math.round(exact * 100) / 100,
         };
       });
@@ -178,41 +178,49 @@ export const LivingExpensesPage: React.FC = () => {
       }
     }
 
-    const payer = members.find((m) => m.userId === paidById || m.id === paidById) || members[0];
+    const payer = members.find((m) => m.userId === paidById);
+    if (!payer) {
+      setFormError('Select an active workspace member as the payer.');
+      return;
+    }
 
     const splitWith = calculatedBreakdown.map((item) => ({
       memberId: item.memberId,
       memberName: item.memberName,
       shareAmount: item.shareAmount,
-      settled: item.memberId === payer.id || item.memberId === payer.userId,
+      settled: item.memberId === payer.userId,
     }));
 
-    if (editingExpense) {
-      await updateExpense(editingExpense.id, {
+    try {
+      if (editingExpense) {
+        await updateExpense(editingExpense.id, {
         title: title.trim(),
         category,
         amount: numAmount,
-        paidById: payer.id,
+        paidById: payer.userId,
         paidByName: payer.name,
         splitType,
         splitWith,
         notes: notes.trim(),
-      });
-    } else {
-      addExpense({
+        });
+      } else {
+        await addExpense({
         title: title.trim(),
         category,
         amount: numAmount,
-        paidById: payer.id,
+        paidById: payer.userId,
         paidByName: payer.name,
         date: new Date().toISOString().slice(0, 10),
         splitType,
         splitWith,
         notes: notes.trim(),
-      });
-    }
+        });
+      }
 
-    setIsModalOpen(false);
+      setIsModalOpen(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Expense could not be saved.');
+    }
   };
 
   const handleDelete = (id: string) => {
@@ -481,8 +489,8 @@ export const LivingExpensesPage: React.FC = () => {
 
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
               {members.map((m) => {
-                const isSelected = participantIds.includes(m.id);
-                const currentShare = calculatedBreakdown.find((b) => b.memberId === m.id);
+                const isSelected = participantIds.includes(m.userId);
+                const currentShare = calculatedBreakdown.find((b) => b.memberId === m.userId);
 
                 return (
                   <div
@@ -497,7 +505,7 @@ export const LivingExpensesPage: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={() => toggleParticipant(m.id)}
+                        onChange={() => toggleParticipant(m.userId)}
                         className="rounded border-[#E3EAE4] text-[#234B3A] focus:ring-[#234B3A]"
                       />
                       <span>{m.name}</span>
@@ -513,9 +521,9 @@ export const LivingExpensesPage: React.FC = () => {
                               min="0"
                               max="100"
                               placeholder="%"
-                              value={customShares[m.id] ?? ''}
+                              value={customShares[m.userId] ?? ''}
                               onChange={(e) =>
-                                setCustomShares({ ...customShares, [m.id]: e.target.value })
+                                setCustomShares({ ...customShares, [m.userId]: e.target.value })
                               }
                               className="w-16 px-2 py-1 text-xs text-right rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] bg-white dark:bg-[#202B25] font-mono outline-none"
                             />
@@ -531,9 +539,9 @@ export const LivingExpensesPage: React.FC = () => {
                               step="0.01"
                               min="0"
                               placeholder="0.00"
-                              value={customShares[m.id] ?? ''}
+                              value={customShares[m.userId] ?? ''}
                               onChange={(e) =>
-                                setCustomShares({ ...customShares, [m.id]: e.target.value })
+                                setCustomShares({ ...customShares, [m.userId]: e.target.value })
                               }
                               className="w-20 px-2 py-1 text-xs text-right rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] bg-white dark:bg-[#202B25] font-mono outline-none"
                             />

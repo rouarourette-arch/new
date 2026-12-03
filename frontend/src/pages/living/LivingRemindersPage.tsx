@@ -8,16 +8,7 @@ import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { livingService } from '../../services/livingService';
 
-interface Reminder {
-  id: string;
-  title: string;
-  message: string;
-  reminderDate: string;
-  isCompleted: boolean;
-  category: string;
-  createdAt: string;
-  createdBy?: { fullName: string };
-}
+type Reminder = import('../../services/livingService').LivingReminder;
 
 const CATEGORIES = [
   { value: 'GENERAL', label: 'General' },

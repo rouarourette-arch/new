@@ -51,8 +51,13 @@ async function bootstrap() {
     },
     credentials: true,
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Cookie', 'X-Requested-With'],
-    exposedHeaders: ['Set-Cookie'],
+allowedHeaders: [
+  'Content-Type',
+  'Authorization',
+  'Cookie',
+  'X-Requested-With',
+  'X-Workspace-Id',
+],    exposedHeaders: ['Set-Cookie'],
     maxAge: 86400,
   });
 
@@ -98,6 +103,28 @@ async function bootstrap() {
       legacyHeaders: false,
       skip: isLocalhost,
       message: { statusCode: 429, message: 'Too many registration attempts, please try again later.' },
+    }),
+  );
+  app.use(
+    '/api/auth/forgot-password',
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 5,
+      standardHeaders: true,
+      legacyHeaders: false,
+      skip: isLocalhost,
+      message: { statusCode: 429, message: 'Too many password reset requests, please try again later.' },
+    }),
+  );
+  app.use(
+    '/api/auth/reset-password',
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 5,
+      standardHeaders: true,
+      legacyHeaders: false,
+      skip: isLocalhost,
+      message: { statusCode: 429, message: 'Too many password reset attempts, please try again later.' },
     }),
   );
 

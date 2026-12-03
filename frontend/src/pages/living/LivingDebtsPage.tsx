@@ -41,6 +41,7 @@ export const LivingDebtsPage: React.FC = () => {
   const [settlementsList, setSettlementsList] = useState<InternalSettlement[]>([]);
   const [backendSummary, setBackendSummary] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Settlement Form state
@@ -54,17 +55,22 @@ export const LivingDebtsPage: React.FC = () => {
   const loadDebtsData = useCallback(async () => {
     if (!activeWorkspace?.id) return;
     setIsLoading(true);
+    setLoadError(null);
     try {
       const [fetchedDebts, fetchedSettlements, fetchedSummary] = await Promise.all([
-        livingService.getDebts(activeWorkspace.id).catch(() => []),
-        livingService.getSettlements(activeWorkspace.id).catch(() => []),
-        livingService.getDebtsSummary(activeWorkspace.id).catch(() => null),
+        livingService.getDebts(activeWorkspace.id),
+        livingService.getSettlements(activeWorkspace.id),
+        livingService.getDebtsSummary(activeWorkspace.id),
       ]);
-      setDebts(fetchedDebts || []);
+      setDebts(fetchedDebts as RelationalDebt[]);
       setSettlementsList(fetchedSettlements || []);
       setBackendSummary(fetchedSummary);
     } catch (err) {
       console.warn('Failed to load relational debts:', err);
+      setDebts([]);
+      setSettlementsList([]);
+      setBackendSummary(null);
+      setLoadError('Debt data could not be loaded. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -130,42 +136,21 @@ export const LivingDebtsPage: React.FC = () => {
     }
   };
 
-  // Member balances derived from relational database summary or fallback calculation
+  // Member balances are shown only when the backend returns an actual summary.
   const netBalances = members.map((m) => {
-    // If backend has summary items
     if (backendSummary?.balances && Array.isArray(backendSummary.balances)) {
       const match = backendSummary.balances.find(
-        (b: any) => b.userId === m.userId || b.id === m.id || b.fullName === m.name
+        (b: any) => b.userId === m.userId
       );
-      if (match) {
-        const net = Number(match.netBalance || match.balance || 0);
-        return {
-          name: m.name,
-          balance: Math.round(net * 100) / 100,
-          status: net >= 0 ? 'Owed' : 'Owes',
-        };
+      if (match && (typeof match.netBalance === 'number' || typeof match.balance === 'number')) {
+        const net = Number(match.netBalance ?? match.balance);
+        return { name: m.name, balance: Math.round(net * 100) / 100, status: net >= 0 ? 'Owed' : 'Owes' };
       }
     }
-
-    // Dynamic relational calculation from active debts
-    let owedToMember = 0;
-    let owesByMember = 0;
-
-    debts.forEach((d) => {
-      const rem = Number(d.remainingAmount ?? d.amount);
-      if (d.creditorId === m.userId || d.creditor?.fullName === m.name) {
-        owedToMember += rem;
-      }
-      if (d.debtorId === m.userId || d.debtor?.fullName === m.name) {
-        owesByMember += rem;
-      }
-    });
-
-    const net = owedToMember - owesByMember;
     return {
       name: m.name,
-      balance: Math.round(net * 100) / 100,
-      status: net >= 0 ? 'Owed' : 'Owes',
+      balance: null,
+      status: 'Unavailable',
     };
   });
 
@@ -175,6 +160,7 @@ export const LivingDebtsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{loadError}</div>}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#202B25] dark:text-[#F1F4F0]">
@@ -237,7 +223,7 @@ export const LivingDebtsPage: React.FC = () => {
                   : 'text-amber-700 dark:text-amber-400'
               }`}
             >
-              {item.balance >= 0 ? `+$${item.balance.toFixed(2)}` : `-$${Math.abs(item.balance).toFixed(2)}`}
+              {item.balance == null ? 'Unavailable' : item.balance >= 0 ? `+$${item.balance.toFixed(2)}` : `-$${Math.abs(item.balance).toFixed(2)}`}
             </h3>
             <p className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
               {item.balance >= 0 ? 'Gets back from household' : 'Owes to roommates'}

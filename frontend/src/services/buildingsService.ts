@@ -28,6 +28,11 @@ import {
   Intervention,
 } from '../types';
 
+function requireArray<T>(value: unknown, resource: string): T[] {
+  if (!Array.isArray(value)) throw new Error(`The ${resource} response is invalid.`);
+  return value as T[];
+}
+
 export const buildingsService = {
   // ----------------- Building Details -----------------
   async getBuilding(workspaceId: string): Promise<any> {
@@ -46,23 +51,23 @@ export const buildingsService = {
   // ----------------- Apartments / Units -----------------
   async getUnits(workspaceId: string): Promise<Unit[]> {
     const res = await apiClient.get<{ apartments: any[] }>(`/buildings/${workspaceId}/apartments`);
-    return (res.apartments || []).map((apt: any) => {
-      const primaryOwner = apt.ownerships?.[0]?.user?.fullName || 'Property Owner';
-      const primaryResident = apt.residencies?.[0]?.user?.fullName || 'Resident';
+    return requireArray<any>(res.apartments, 'building units').map((apt: any) => {
       return {
         id: apt.id,
         buildingId: apt.buildingId,
         unitNumber: apt.number,
         floor: apt.floor,
-        type: (apt.type || '2BR') as any,
+        type: apt.type ?? null,
         areaSqFt: Number(apt.area),
-        ownershipSharePercentage: apt.ownerships?.[0]?.ownershipPercentage
-          ? Number(apt.ownerships[0].ownershipPercentage)
-          : 5,
-        residentName: primaryResident,
-        ownerName: primaryOwner,
-        status: (apt.residencies?.length ? 'OCCUPIED' : 'VACANT') as 'OCCUPIED' | 'VACANT',
-        currentMonthlyDues: 180,
+        ownershipSharePercentage: apt.currentOwners?.[0]?.ownershipPercentage
+          ? Number(apt.currentOwners[0].ownershipPercentage)
+          : null,
+        residentName: apt.currentResidents?.[0]?.user?.fullName ?? null,
+        ownerName: apt.currentOwners?.[0]?.user?.fullName ?? null,
+        residentUserId: apt.currentResidents?.[0]?.user?.id ?? null,
+        ownerUserId: apt.currentOwners?.[0]?.user?.id ?? null,
+        status: (apt.currentResidents?.length ? 'OCCUPIED' : 'VACANT') as 'OCCUPIED' | 'VACANT',
+        currentMonthlyDues: apt.currentMonthlyDues == null ? null : Number(apt.currentMonthlyDues),
       };
     });
   },
@@ -84,13 +89,14 @@ export const buildingsService = {
       buildingId: apt.buildingId,
       unitNumber: apt.number,
       floor: apt.floor,
-      type: '2BR',
       areaSqFt: Number(apt.area),
-      ownershipSharePercentage: 5,
-      residentName: 'Vacant',
-      ownerName: 'Unassigned',
-      status: 'VACANT',
-      currentMonthlyDues: 180,
+      residentName: null,
+      ownerName: null,
+      residentUserId: null,
+      ownerUserId: null,
+      ownershipSharePercentage: null,
+      currentMonthlyDues: null,
+      status: null,
     };
   },
 
@@ -110,7 +116,7 @@ export const buildingsService = {
     const res = await apiClient.post(`/buildings/${workspaceId}/apartments/${apartmentId}/ownerships`, {
       userId: payload.userId,
       ownershipPercentage: payload.ownershipPercentage,
-      startDate: payload.startDate || new Date().toISOString().split('T')[0],
+      ...(payload.startDate ? { startDate: payload.startDate } : {}),
     });
     return res;
   },
@@ -122,7 +128,7 @@ export const buildingsService = {
   ): Promise<any> {
     const res = await apiClient.post(`/buildings/${workspaceId}/apartments/${apartmentId}/residencies`, {
       userId: payload.userId,
-      startDate: payload.startDate || new Date().toISOString().split('T')[0],
+      ...(payload.startDate ? { startDate: payload.startDate } : {}),
       isPrimary: payload.isPrimary ?? true,
     });
     return res;
@@ -131,17 +137,17 @@ export const buildingsService = {
   // ----------------- Building Expenses -----------------
   async getExpenses(workspaceId: string): Promise<BuildingExpense[]> {
     const res = await apiClient.get<{ expenses: any[] }>(`/buildings/${workspaceId}/expenses`);
-    return (res.expenses || []).map((e: any) => ({
+    return requireArray<any>(res.expenses, 'building expenses').map((e: any) => ({
       id: e.id,
       title: e.title,
       description: e.description,
       amount: Number(e.amount),
       category: e.category,
-      expenseDate: e.expenseDate ? new Date(e.expenseDate).toISOString().split('T')[0] : '2026-11-01',
-      status: e.status || 'RECORDED',
+      expenseDate: e.expenseDate ? new Date(e.expenseDate).toISOString().split('T')[0] : '',
+      status: e.status,
       buildingId: e.buildingId,
-      contributionsCount: e.contributions?.length ?? e._count?.contributions ?? 0,
-      totalCollected: (e.contributions || []).reduce((acc: number, c: any) => acc + Number(c.paidAmount || 0), 0),
+      contributionsCount: e.contributionsCount ?? null,
+      totalCollected: e.totalPaid == null ? null : Number(e.totalPaid),
     }));
   },
 
@@ -163,8 +169,8 @@ export const buildingsService = {
       category: payload.category,
       description: payload.description,
       expenseDate: payload.expenseDate,
-      allocationMethod: payload.allocationMethod || 'AREA_PRORATA',
-      dueDate: payload.dueDate || new Date().toISOString().split('T')[0],
+      ...(payload.allocationMethod ? { allocationMethod: payload.allocationMethod } : {}),
+      ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
     });
     const e = res.expense;
     return {
@@ -174,7 +180,7 @@ export const buildingsService = {
       amount: Number(e.amount),
       category: e.category,
       expenseDate: e.expenseDate ? new Date(e.expenseDate).toISOString().split('T')[0] : payload.expenseDate,
-      status: e.status || 'RECORDED',
+      status: e.status,
       buildingId: e.buildingId,
     };
   },
@@ -202,20 +208,15 @@ export const buildingsService = {
     const qs = params.toString() ? `?${params.toString()}` : '';
 
     const res = await apiClient.get<{ contributions: any[] }>(`/buildings/${workspaceId}/contributions${qs}`);
-    return (res.contributions || []).map((c: any) => ({
+    return requireArray<any>(res.contributions, 'building contributions').map((c: any) => ({
       id: c.id,
-      unitNumber: c.apartment?.number || 'Unit',
-      ownerName: c.apartment?.ownerships?.[0]?.user?.fullName || 'Co-owner',
+      unitNumber: c.apartment?.number ?? null,
+      ownerName: c.apartment?.ownerships?.[0]?.user?.fullName ?? null,
       period: c.dueDate
         ? new Date(c.dueDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-        : 'Nov 2026',
-      baseDues: Number(c.amount) * 0.7,
-      reserveFundContribution: Number(c.amount) * 0.3,
-      specialAssessments: 0,
+        : null,
       totalDue: Number(c.amount),
-      status: (c.status === 'PAID' ? 'RECORDED_PAID' : c.status === 'PARTIALLY_PAID' ? 'PENDING' : 'PENDING') as
-        | 'RECORDED_PAID'
-        | 'PENDING',
+      status: c.status === 'PAID' ? 'RECORDED_PAID' : c.status,
       recordedDate: c.payments?.[0]?.paymentDate
         ? new Date(c.payments[0].paymentDate).toISOString().split('T')[0]
         : undefined,
@@ -225,10 +226,10 @@ export const buildingsService = {
   async getPayments(workspaceId: string, contributionId?: string): Promise<BuildingPayment[]> {
     const qs = contributionId ? `?contributionId=${contributionId}` : '';
     const res = await apiClient.get<{ payments: any[] }>(`/buildings/${workspaceId}/payments${qs}`);
-    return (res.payments || []).map((p: any) => ({
+    return requireArray<any>(res.payments, 'building payments').map((p: any) => ({
       id: p.id,
       amount: Number(p.amount),
-      paymentDate: p.paymentDate ? new Date(p.paymentDate).toISOString().split('T')[0] : '2026-11-01',
+      paymentDate: p.paymentDate ? new Date(p.paymentDate).toISOString().split('T')[0] : null,
       method: p.method,
       proofUrl: p.proofUrl,
       contributionId: p.contributionId,
@@ -255,36 +256,25 @@ export const buildingsService = {
     await apiClient.delete(`/buildings/${workspaceId}/payments/${paymentId}`);
   },
 
-  async recordContributionPaid(workspaceId: string, contributionId: string, amount: number = 180): Promise<void> {
-    await this.recordPayment(workspaceId, contributionId, {
-      amount,
-      paymentDate: new Date().toISOString().split('T')[0],
-      method: 'BANK_TRANSFER',
-    });
+  async recordContributionPaid(workspaceId: string, contributionId: string): Promise<void> {
+    throw new Error(`Recording a payment requires amount, date, and method from the user. Use recordPayment for contribution ${contributionId} in workspace ${workspaceId}.`);
   },
 
   // ----------------- Maintenance & Providers -----------------
   async getTickets(workspaceId: string): Promise<BuildingMaintenanceTicket[]> {
     const res = await apiClient.get<{ requests: any[] }>(`/buildings/${workspaceId}/maintenance-requests`);
-    return (res.requests || []).map((r: any) => ({
+    return requireArray<any>(res.requests, 'building maintenance requests').map((r: any) => ({
       id: r.id,
-      ticketNumber: `TKT-${r.id.substring(0, 4).toUpperCase()}`,
+      ticketNumber: r.ticketNumber ?? null,
       title: r.title,
-      buildingName: 'Main Residence',
-      location: r.apartment?.number ? `Apartment ${r.apartment.number}` : 'Common Area',
-      priority: (r.priority?.toUpperCase() || 'MEDIUM') as any,
-      status: (r.status === 'COMPLETED'
-        ? 'COMPLETED'
-        : r.status === 'IN_PROGRESS'
-          ? 'IN_PROGRESS'
-          : r.status === 'ACCEPTED'
-            ? 'DISPATCHED'
-            : 'NEW') as any,
+      location: r.apartment?.number ? `Apartment ${r.apartment.number}` : null,
+      priority: r.priority?.toUpperCase() ?? null,
+      status: r.status,
       assignedProviderName: r.interventions?.[0]?.serviceProvider?.companyName,
       assignedProviderId: r.interventions?.[0]?.serviceProviderId,
-      createdAt: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '2026-11-01',
-      estimatedCost: 250,
-      description: r.description,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : null,
+      estimatedCost: r.estimatedCost == null ? null : Number(r.estimatedCost),
+      description: r.description ?? '',
     }));
   },
 
@@ -295,8 +285,8 @@ export const buildingsService = {
     const cleanPayload: any = {
       title: payload.title,
       description: payload.description,
-      priority: payload.priority || 'MEDIUM',
-      category: payload.category || 'GENERAL',
+      priority: payload.priority,
+      category: payload.category,
     };
     if (payload.apartmentId && payload.apartmentId.trim()) {
       cleanPayload.apartmentId = payload.apartmentId.trim();
@@ -306,15 +296,14 @@ export const buildingsService = {
     const r = res.request;
     return {
       id: r.id,
-      ticketNumber: `TKT-${r.id.substring(0, 4).toUpperCase()}`,
+      ticketNumber: r.ticketNumber ?? null,
       title: r.title,
-      buildingName: 'Main Residence',
-      location: 'Common Area',
-      priority: (r.priority?.toUpperCase() || 'MEDIUM') as any,
-      status: 'NEW',
-      createdAt: new Date().toISOString().split('T')[0],
-      estimatedCost: 250,
-      description: r.description,
+      location: r.apartment?.number ? `Apartment ${r.apartment.number}` : null,
+      priority: r.priority?.toUpperCase() ?? null,
+      status: r.status,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : null,
+      estimatedCost: r.estimatedCost == null ? null : Number(r.estimatedCost),
+      description: r.description ?? '',
     };
   },
 
@@ -339,20 +328,20 @@ export const buildingsService = {
   },
 
   async getProviders(workspaceId: string): Promise<ServiceProvider[]> {
-    const res = await apiClient.get<{ providers?: any[]; serviceProviders?: any[] }>(`/buildings/${workspaceId}/service-providers`);
-    const list = res.providers || res.serviceProviders || [];
+    const res = await apiClient.get<{ providers: any[] }>(`/buildings/${workspaceId}/service-providers`);
+    const list = requireArray<any>(res.providers, 'service providers');
     return list.map((sp: any) => ({
       id: sp.id,
-      name: sp.companyName,
-      category: 'Plumbing & Pipes' as any,
+      name: sp.companyName ?? sp.displayName,
+      category: sp.category ?? sp.serviceCategories?.join(', ') ?? null,
       contactPerson: sp.contactName,
       phone: sp.phone,
       email: sp.email,
-      rating: 4.8,
-      activeContracts: 2,
-      complianceVerified: true,
-      hourlyRate: 65,
-      status: 'AVAILABLE' as const,
+      rating: sp.rating == null ? null : Number(sp.rating),
+      activeContracts: sp.activeContracts == null ? null : Number(sp.activeContracts),
+      complianceVerified: typeof sp.complianceVerified === 'boolean' ? sp.complianceVerified : null,
+      hourlyRate: sp.hourlyRate == null ? null : Number(sp.hourlyRate),
+      status: sp.status ?? null,
     }));
   },
 
@@ -383,12 +372,12 @@ export const buildingsService = {
   // ----------------- Interventions -----------------
   async getInterventions(workspaceId: string): Promise<Intervention[]> {
     const res = await apiClient.get<{ interventions: any[] }>(`/buildings/${workspaceId}/interventions`);
-    return (res.interventions || []).map((i: any) => ({
+    return requireArray<any>(res.interventions, 'building interventions').map((i: any) => ({
       id: i.id,
       instructions: i.instructions,
       plannedDate: i.plannedDate ? new Date(i.plannedDate).toISOString().split('T')[0] : undefined,
-      status: i.status || 'ASSIGNED',
-      progress: i.progress ?? 0,
+      status: i.status,
+      progress: i.progress ?? null,
       completedAt: i.completedAt,
       maintenanceRequestId: i.maintenanceRequestId,
       serviceProviderId: i.serviceProviderId,
@@ -396,33 +385,32 @@ export const buildingsService = {
         ? {
           id: i.serviceProvider.id,
           name: i.serviceProvider.companyName,
-          category: 'Plumbing & Pipes' as any,
+          category: i.serviceProvider.category ?? null,
           contactPerson: i.serviceProvider.contactName,
           phone: i.serviceProvider.phone,
           email: i.serviceProvider.email,
-          rating: 4.8,
-          activeContracts: 1,
-          complianceVerified: true,
-          hourlyRate: 65,
-          status: 'AVAILABLE' as const,
+          rating: i.serviceProvider.rating == null ? null : Number(i.serviceProvider.rating),
+          activeContracts: i.serviceProvider.activeContracts == null ? null : Number(i.serviceProvider.activeContracts),
+          complianceVerified: typeof i.serviceProvider.complianceVerified === 'boolean' ? i.serviceProvider.complianceVerified : null,
+          hourlyRate: i.serviceProvider.hourlyRate == null ? null : Number(i.serviceProvider.hourlyRate),
+          status: i.serviceProvider.status ?? null,
         }
         : undefined,
       maintenanceRequest: i.maintenanceRequest
         ? {
           id: i.maintenanceRequest.id,
-          ticketNumber: `TKT-${i.maintenanceRequest.id.substring(0, 4).toUpperCase()}`,
+          ticketNumber: i.maintenanceRequest.ticketNumber ?? null,
           title: i.maintenanceRequest.title,
-          buildingName: 'Main Residence',
           location: i.maintenanceRequest.apartment?.number
             ? `Apartment ${i.maintenanceRequest.apartment.number}`
-            : 'Common Area',
-          priority: (i.maintenanceRequest.priority?.toUpperCase() || 'MEDIUM') as any,
+            : null,
+          priority: i.maintenanceRequest.priority?.toUpperCase() ?? null,
           status: i.maintenanceRequest.status as any,
           createdAt: i.maintenanceRequest.createdAt
             ? new Date(i.maintenanceRequest.createdAt).toISOString().split('T')[0]
-            : '2026-11-01',
-          estimatedCost: 250,
-          description: i.maintenanceRequest.description,
+            : null,
+          estimatedCost: i.maintenanceRequest.estimatedCost == null ? null : Number(i.maintenanceRequest.estimatedCost),
+          description: i.maintenanceRequest.description ?? '',
         }
         : undefined,
     }));
@@ -448,21 +436,24 @@ export const buildingsService = {
   // ----------------- Documents -----------------
   async getDocuments(workspaceId: string): Promise<BuildingDocument[]> {
     const res = await apiClient.get<{ documents: any[] }>(`/buildings/${workspaceId}/documents`);
-    return (res.documents || []).map((d: any) => this._mapDocument(d));
+    return requireArray<any>(res.documents, 'building documents').map((d: any) => this._mapDocument(d));
   },
 
   _mapDocument(d: any): BuildingDocument {
-    const name = d.name || 'Document';
+    const name = d.name;
+    if (typeof d.id !== 'string' || typeof name !== 'string' || !name.trim()) {
+      throw new Error('The documents response contains an invalid document record.');
+    }
     const ext = name.split('.').pop()?.toLowerCase();
     return {
       id: d.id,
       name,
-      category: (d.category || 'GENERAL') as any,
-      uploadDate: d.uploadedAt ? new Date(d.uploadedAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-      fileSize: d.fileSize || '',
-      fileType: (ext === 'docx' ? 'DOCX' : ext === 'xlsx' ? 'XLSX' : 'PDF') as any,
-      uploadedBy: d.uploader?.fullName || 'Property Manager',
-      accessLevel: 'ALL_RESIDENTS' as const,
+      category: d.category ?? null,
+      uploadDate: d.uploadedAt ? new Date(d.uploadedAt).toISOString().split('T')[0] : null,
+      fileSize: d.fileSize ?? null,
+      fileType: ext === 'docx' ? 'DOCX' : ext === 'xlsx' ? 'XLSX' : ext === 'pdf' ? 'PDF' : null,
+      uploadedBy: d.uploader?.fullName ?? null,
+      accessLevel: d.accessLevel ?? null,
       fileUrl: d.fileUrl,
     };
   },
@@ -488,13 +479,7 @@ export const buildingsService = {
       return this._mapDocument(res.document);
     }
 
-    // Metadata-only fallback (no physical file)
-    const res = await apiClient.post<{ document: any }>(`/buildings/${workspaceId}/documents`, {
-      name: payload.name,
-      fileUrl: `/uploads/documents/placeholder-${Date.now()}.pdf`,
-      category: payload.category,
-    });
-    return this._mapDocument(res.document);
+    throw new Error('A file is required. Document metadata cannot be submitted as a placeholder.');
   },
 
   /** @deprecated Use uploadDocumentFile instead */
@@ -504,8 +489,8 @@ export const buildingsService = {
   ): Promise<BuildingDocument> {
     const res = await apiClient.post<{ document: any }>(`/buildings/${workspaceId}/documents`, {
       name: payload.name,
-      fileUrl: payload.fileUrl || '/uploads/documents/placeholder.pdf',
-      category: payload.category || 'GENERAL',
+      fileUrl: payload.fileUrl,
+      category: payload.category,
     });
     return this._mapDocument(res.document);
   },
@@ -523,17 +508,17 @@ export const buildingsService = {
   // ----------------- Announcements -----------------
   async getAnnouncements(workspaceId: string): Promise<Announcement[]> {
     const res = await apiClient.get<{ announcements: any[] }>(`/buildings/${workspaceId}/announcements`);
-    return (res.announcements || []).map((a: any) => ({
+    return requireArray<any>(res.announcements, 'building announcements').map((a: any) => ({
       id: a.id,
       title: a.title,
-      category: 'General Notice' as any,
-      author: a.creator?.fullName || 'Management Board',
-      authorRole: 'Manager',
-      date: a.publishedAt ? new Date(a.publishedAt).toISOString().split('T')[0] : '2026-11-01',
+      category: a.category ?? null,
+      author: a.creator?.fullName ?? null,
+      authorRole: a.creator?.role ?? null,
+      date: a.publishedAt ? new Date(a.publishedAt).toISOString().split('T')[0] : null,
       content: a.content,
-      pinned: true,
-      acknowledgedCount: 12,
-      totalRecipients: 24,
+      pinned: a.isPinned ?? null,
+      acknowledgedCount: Array.isArray(a.acknowledgements) ? a.acknowledgements.length : null,
+      totalRecipients: typeof a.totalRecipients === 'number' ? a.totalRecipients : null,
     }));
   },
 
@@ -543,22 +528,22 @@ export const buildingsService = {
       content: payload.content,
       isPinned: payload.pinned ?? payload.isPinned ?? false,
       pinned: payload.pinned ?? payload.isPinned ?? false,
-      targetAudience: payload.targetAudience ?? 'ALL_RESIDENTS',
-      category: payload.category ?? 'General Notice',
+      ...(payload.targetAudience !== undefined ? { targetAudience: payload.targetAudience } : {}),
+      ...(payload.category !== undefined ? { category: payload.category } : {}),
     });
 
     const a = res.announcement;
     return {
       id: a.id,
       title: a.title,
-      category: (payload.category as any) || 'General Notice',
-      author: 'Property Manager',
-      authorRole: 'Manager',
-      date: new Date().toISOString().split('T')[0],
+      category: a.category ?? null,
+      author: a.creator?.fullName ?? null,
+      authorRole: a.creator?.role ?? null,
+      date: a.publishedAt ? new Date(a.publishedAt).toISOString().split('T')[0] : null,
       content: a.content,
-      pinned: payload.pinned ?? payload.isPinned ?? false,
-      acknowledgedCount: 0,
-      totalRecipients: 24,
+      pinned: a.isPinned ?? null,
+      acknowledgedCount: Array.isArray(a.acknowledgements) ? a.acknowledgements.length : null,
+      totalRecipients: typeof a.totalRecipients === 'number' ? a.totalRecipients : null,
     };
   },
 
@@ -587,23 +572,22 @@ export const buildingsService = {
   // ----------------- Meetings & Voting -----------------
   async getMeetings(workspaceId: string, currentUserId?: string): Promise<AssemblyMeeting[]> {
     const res = await apiClient.get<{ meetings: any[] }>(`/buildings/${workspaceId}/meetings`);
-    return (res.meetings || []).map((m: any) => {
-      const hasVotes = m.votes && m.votes.length > 0;
+    return requireArray<any>(res.meetings, 'building meetings').map((m: any) => {
       const status = m.status === 'CONCLUDED'
         ? 'CONCLUDED'
-        : m.status === 'VOTING_OPEN' || hasVotes
+        : m.status === 'VOTING_OPEN'
           ? 'VOTING_OPEN'
-          : 'SCHEDULED';
+          : m.status;
 
       return {
         id: m.id,
         title: m.title,
-        date: m.meetingDate ? new Date(m.meetingDate).toISOString().split('T')[0] : '2026-11-20',
-        location: m.description || 'Community Hall & Hybrid Meet',
-        type: 'Annual General Assembly' as const,
+        date: m.meetingDate ? new Date(m.meetingDate).toISOString().split('T')[0] : '',
+        location: m.location ?? null,
+        type: m.type ?? null,
         status: status as any,
-        quorumAchieved: true,
-        quorumPercentage: 78,
+        quorumAchieved: m.quorumAchieved ?? null,
+        quorumPercentage: m.quorumPercentage ?? null,
         agendaItems: (m.votes || []).map((v: any) => {
           const userVote = currentUserId
             ? (v.responses || []).find((r: any) => r.userId === currentUserId)?.choice
@@ -612,7 +596,7 @@ export const buildingsService = {
           return {
             id: v.id,
             topic: v.title,
-            requiresVote: true,
+            requiresVote: v.requiresVote === true,
             userVote,
             votesFor: (v.responses || []).filter((r: any) => r.choice === 'FOR').length,
             votesAgainst: (v.responses || []).filter((r: any) => r.choice === 'AGAINST').length,

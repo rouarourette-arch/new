@@ -28,8 +28,8 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
     updateAnnouncement,
     deleteAnnouncement,
     acknowledgeAnnouncement,
-    currentUser,
     activeWorkspace,
+    currentUser,
   } = useData();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -50,10 +50,8 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
   // Delete announcement state
   const [deleteTarget, setDeleteTarget] = useState<Announcement | null>(null);
 
-  const isManagerOrOwner =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const canPublishAnnouncements = activeWorkspace?.permissions?.includes('announcements:publish') === true
+    || currentUser?.isPlatformAdmin === true;
 
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,11 +61,8 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
       title,
       category,
       targetAudience,
-      author: currentUser.name || 'Building Administration',
-      authorRole: currentUser.role.replace('_', ' '),
       content,
       pinned,
-      totalRecipients: 24,
     });
 
     setIsModalOpen(false);
@@ -130,7 +125,7 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
             Building-wide broadcasts, scheduled service outages, and community updates for {activeWorkspace.name}
           </p>
         </div>
-        {isManagerOrOwner && (
+        {canPublishAnnouncements && (
           <Button
             variant="primary"
             icon={<Plus className="w-4 h-4" />}
@@ -171,15 +166,15 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
                   {anc.title}
                 </h3>
                 <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                  Posted by <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{anc.author}</span> ({anc.authorRole}) • {anc.date}
+                  Posted by <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{anc.author || 'Not provided'}</span>{anc.authorRole ? ` (${anc.authorRole})` : ''}{anc.date ? ` • ${anc.date}` : ''}
                 </p>
               </div>
 
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-[#234B3A] dark:text-[#8FAF9A] bg-[#E7EFE8] dark:bg-[#354A3D] px-2.5 py-1 rounded-full shrink-0">
-                  {anc.acknowledgedCount} / {anc.totalRecipients} Read
+                  {anc.acknowledgedCount == null ? 'Acknowledgements unavailable' : `${anc.acknowledgedCount} acknowledgements`}
                 </span>
-                {isManagerOrOwner && (
+                {canPublishAnnouncements && (
                   <div className="flex items-center gap-1">
                     <Button
                       variant="ghost"

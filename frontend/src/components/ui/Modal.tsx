@@ -57,22 +57,27 @@ export const Modal: React.FC<ModalProps> = ({
       <div className="flex min-h-full items-center justify-center p-4 text-center sm:p-0">
         <div
           className={`relative transform overflow-hidden rounded-2xl bg-white dark:bg-[#26372E] text-left shadow-2xl transition-all sm:my-8 w-full ${sizeClasses[size]} border border-[#E3EAE4] dark:border-[#354A3D]`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="nestora-modal-title"
+          aria-describedby={description ? 'nestora-modal-description' : undefined}
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
           <div className="flex items-start justify-between p-5 border-b border-[#E3EAE4] dark:border-[#354A3D]">
             <div>
-              <h3 className="text-lg font-semibold text-[#202B25] dark:text-[#F1F4F0]">
+              <h3 id="nestora-modal-title" className="text-lg font-semibold text-[#202B25] dark:text-[#F1F4F0]">
                 {title}
               </h3>
               {description && (
-                <p className="mt-1 text-xs text-[#78847C] dark:text-[#B1BDB4]">
+                <p id="nestora-modal-description" className="mt-1 text-xs text-[#78847C] dark:text-[#B1BDB4]">
                   {description}
                 </p>
               )}
             </div>
             <button
               onClick={onClose}
+              aria-label="Close dialog"
               className="text-[#78847C] dark:text-[#B1BDB4] hover:text-[#202B25] dark:hover:text-[#F1F4F0] p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
             >
               <X className="w-5 h-5" />

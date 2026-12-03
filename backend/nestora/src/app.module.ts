@@ -15,6 +15,8 @@ import { BuildingsModule } from './buildings/buildings.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { AuditLogsModule } from './audit-logs/audit-logs.module.js';
 import { PlatformAdminModule } from './admin/admin.module.js';
+import { JoinRequestsModule } from './join-requests/join-requests.module.js';
+import { ProvidersModule } from './providers/providers.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -41,6 +43,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     NotificationsModule,
     AuditLogsModule,
     PlatformAdminModule,
+    JoinRequestsModule,
+    ProvidersModule,
   ],
   controllers: [AppController],
   providers: [AppService],

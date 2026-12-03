@@ -106,9 +106,22 @@ describe('Memberships, Invitations & Roles RBAC (e2e)', () => {
 
       expect(Array.isArray(res.body.roles)).toBe(true);
       const roleNames = res.body.roles.map((r: any) => r.name);
-      expect(roleNames).toContain('OWNER');
+      expect(roleNames).not.toContain('OWNER');
       expect(roleNames).toContain('MANAGER');
       expect(roleNames).toContain('RESIDENT');
+      expect(roleNames).not.toContain('PROVIDER');
+    });
+
+    it('GET /api/workspaces/:workspaceId/invitation-roles excludes roles invitations cannot assign', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/api/workspaces/${workspaceId}/invitation-roles`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      const roleNames = res.body.roles.map((role: any) => role.name);
+      expect(roleNames).toContain('RESIDENT');
+      expect(roleNames).not.toContain('OWNER');
+      expect(roleNames).not.toContain('MANAGER');
+      expect(roleNames).not.toContain('PROVIDER');
     });
 
     it('POST /api/workspaces/:workspaceId/roles creates custom role', async () => {

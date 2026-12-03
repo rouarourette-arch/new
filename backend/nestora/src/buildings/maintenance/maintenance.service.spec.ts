@@ -26,6 +26,7 @@ describe('MaintenanceService', () => {
         findMany: vi.fn(),
         update: vi.fn(),
       },
+      providerAssignment: { findFirst: vi.fn() },
       auditLog: { create: vi.fn() },
       $transaction: vi.fn(async (cb) => cb(mockPrisma)),
     };
@@ -106,6 +107,40 @@ describe('MaintenanceService', () => {
         { progress: 50 },
       ),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('lists interventions within the requested building for a reader', async () => {
+    mockPrisma.intervention.findMany.mockResolvedValue([{ id: 'inv-1' }]);
+    await expect(service.findAllInterventions('building-1', 'resident-1', 'RESIDENT'))
+      .resolves.toEqual([{ id: 'inv-1' }]);
+    expect(mockPrisma.intervention.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { maintenanceRequest: { buildingId: 'building-1' } },
+    }));
+    expect(mockPrisma.providerAssignment.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('restricts a workspace Provider reader to interventions in an approved active assignment', async () => {
+    mockPrisma.providerAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+    mockPrisma.intervention.findMany.mockResolvedValue([{ id: 'assigned-intervention' }]);
+    await expect(service.findAllInterventions('building-1', 'provider-user-1', 'PROVIDER'))
+      .resolves.toEqual([{ id: 'assigned-intervention' }]);
+    expect(mockPrisma.providerAssignment.findFirst).toHaveBeenCalledWith({
+      where: {
+        workspaceId: 'building-1', status: 'APPROVED', workspace: { status: 'ACTIVE' },
+        providerProfile: { userId: 'provider-user-1', isActive: true, user: { isActive: true } },
+      },
+      select: { id: true },
+    });
+    expect(mockPrisma.intervention.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { maintenanceRequest: { buildingId: 'building-1' }, serviceProvider: { userId: 'provider-user-1' } },
+    }));
+  });
+
+  it('denies a Provider without an approved assignment', async () => {
+    mockPrisma.providerAssignment.findFirst.mockResolvedValue(null);
+    await expect(service.findAllInterventions('building-1', 'provider-user-1', 'PROVIDER'))
+      .rejects.toThrow(ForbiddenException);
+    expect(mockPrisma.intervention.findMany).not.toHaveBeenCalled();
   });
 
   it('allows assigned service provider to update progress and complete intervention', async () => {

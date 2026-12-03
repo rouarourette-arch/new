@@ -24,12 +24,9 @@ import { useData } from '../../contexts/DataContext';
 import { buildingsService } from '../../services/buildingsService';
 
 export const BuildingsMeetingsPage: React.FC = () => {
-  const { meetings, castVote, activeWorkspace, currentUser, refreshBuildingData } = useData();
+  const { meetings, castVote, activeWorkspace, refreshBuildingData } = useData();
 
-  const isManager =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const canOrganizeMeetings = activeWorkspace?.permissions?.includes('meetings:organize') === true;
 
   // Schedule Assembly Modal
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
@@ -159,7 +156,7 @@ export const BuildingsMeetingsPage: React.FC = () => {
             General meetings, formal resolutions, and electronic ballots for {activeWorkspace.name}
           </p>
         </div>
-        {isManager && (
+        {canOrganizeMeetings && (
           <Button
             variant="primary"
             icon={<Plus className="w-4 h-4" />}
@@ -215,7 +212,7 @@ export const BuildingsMeetingsPage: React.FC = () => {
                       ✓ Statutory Quorum Met
                     </span>
                   </div>
-                  {isManager && (
+                  {canOrganizeMeetings && (
                     <div className="flex flex-col gap-1 shrink-0">
                       <Button
                         variant="ghost"
@@ -246,7 +243,7 @@ export const BuildingsMeetingsPage: React.FC = () => {
                   <h3 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0] uppercase tracking-wider">
                     Resolutions on the Ballot ({meeting.agendaItems.length})
                   </h3>
-                  {isManager && (
+                  {canOrganizeMeetings && (
                     <Button
                       variant="outline"
                       size="sm"

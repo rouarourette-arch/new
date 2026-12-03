@@ -20,7 +20,7 @@ import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 
 export const BuildingsResidentsPage: React.FC = () => {
-  const { units, members, activeWorkspace, assignResidency, assignOwnership, currentUser } = useData();
+  const { units, members, activeWorkspace, assignResidency, assignOwnership } = useData();
   const [searchTerm, setSearchTerm] = useState('');
   const [isAssignResidentOpen, setIsAssignResidentOpen] = useState(false);
   const [isAssignOwnerOpen, setIsAssignOwnerOpen] = useState(false);
@@ -28,49 +28,42 @@ export const BuildingsResidentsPage: React.FC = () => {
   // Assign resident state
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const [selectedUnitId, setSelectedUnitId] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState('');
 
   // Assign owner state
   const [ownerMemberId, setOwnerMemberId] = useState('');
   const [ownerUnitId, setOwnerUnitId] = useState('');
-  const [ownershipShare, setOwnershipShare] = useState('5.00');
+  const [ownershipShare, setOwnershipShare] = useState('100');
 
-  const isManagerOrOwner =
-    currentUser.role === 'WORKSPACE_OWNER' ||
-    currentUser.role === 'WORKSPACE_MANAGER' ||
-    currentUser.role === 'PLATFORM_ADMIN';
+  const canManageResidents = activeWorkspace?.permissions?.includes('workspace:edit') === true;
 
   // Construct real resident roster by joining units with members
   const realRoster = units.map((u) => {
     const residentMember = members.find(
-      (m) =>
-        m.name.toLowerCase() === u.residentName.toLowerCase() ||
-        m.unitOrRoom?.includes(u.unitNumber)
+        (m) => m.userId === u.residentUserId
     );
     const ownerMember = members.find(
-      (m) =>
-        m.name.toLowerCase() === u.ownerName.toLowerCase() ||
-        m.unitOrRoom?.includes(u.unitNumber)
+        (m) => m.userId === u.ownerUserId
     );
 
-    const isOwnerOccupant = u.residentName === u.ownerName && u.residentName !== 'Vacant';
+    const isOwnerOccupant = Boolean(u.residentUserId && u.residentUserId === u.ownerUserId);
     const role = isOwnerOccupant
       ? 'Owner-Occupant'
-      : u.residentName !== 'Vacant'
+      : u.residentUserId
       ? 'Tenant Resident'
       : 'Vacant Parcel';
 
     return {
       unitId: u.id,
       unitNumber: u.unitNumber,
-      residentName: u.residentName,
-      ownerName: u.ownerName,
+      residentName: u.residentName ?? null,
+      ownerName: u.ownerName ?? null,
       role,
-      email: residentMember?.email || ownerMember?.email || 'resident@nestora.demo',
-      phone: residentMember?.phone || '+216 71 000 000',
-      share: u.ownershipSharePercentage,
-      status: u.status === 'OCCUPIED' ? 'Active' : 'Unoccupied',
-      dues: u.currentMonthlyDues,
+      email: residentMember?.email ?? null,
+      phone: residentMember?.phone || null,
+      share: u.ownershipSharePercentage ?? null,
+      status: u.status === 'OCCUPIED' ? 'Active' : u.status === 'VACANT' ? 'Unoccupied' : 'Unavailable',
+      dues: u.currentMonthlyDues ?? null,
       floor: u.floor,
       type: u.type,
     };
@@ -78,10 +71,10 @@ export const BuildingsResidentsPage: React.FC = () => {
 
   const filtered = realRoster.filter((r) => {
     return (
-      r.residentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.ownerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (r.residentName ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (r.ownerName ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       r.unitNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.email.toLowerCase().includes(searchTerm.toLowerCase())
+      (r.email || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
   });
 
@@ -91,26 +84,28 @@ export const BuildingsResidentsPage: React.FC = () => {
     const member = members.find((m) => m.id === selectedMemberId || m.userId === selectedMemberId);
     await assignResidency(selectedUnitId, {
       residentId: member?.userId || selectedMemberId,
-      startDate,
+      ...(startDate ? { startDate } : {}),
       isPrimary: true,
     });
     setIsAssignResidentOpen(false);
     setSelectedMemberId('');
     setSelectedUnitId('');
+    setStartDate('');
   };
 
   const handleAssignOwner = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ownerMemberId || !ownerUnitId) return;
+    if (!ownerMemberId || !ownerUnitId || !Number.isFinite(Number(ownershipShare)) || Number(ownershipShare) <= 0) return;
     const member = members.find((m) => m.id === ownerMemberId || m.userId === ownerMemberId);
     await assignOwnership(ownerUnitId, {
       ownerId: member?.userId || ownerMemberId,
-      ownershipShare: parseFloat(ownershipShare) || 5.0,
-      startDate,
+      ownershipShare: Number(ownershipShare),
+      ...(startDate ? { startDate } : {}),
     });
     setIsAssignOwnerOpen(false);
     setOwnerMemberId('');
     setOwnerUnitId('');
+    setStartDate('');
   };
 
   return (
@@ -124,7 +119,7 @@ export const BuildingsResidentsPage: React.FC = () => {
             Verified resident roster, ownership deed holders, and parking allocations in {activeWorkspace.name}
           </p>
         </div>
-        {isManagerOrOwner && (
+        {canManageResidents && (
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
@@ -162,7 +157,7 @@ export const BuildingsResidentsPage: React.FC = () => {
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                    {item.residentName !== 'Vacant' ? item.residentName : `Unit ${item.unitNumber} (Vacant)`}
+                    {item.residentName ?? `Unit ${item.unitNumber}`}
                   </h3>
                   <div className="flex items-center gap-2 text-xs text-[#234B3A] dark:text-[#8FAF9A] font-semibold mt-0.5">
                     <Home className="w-3.5 h-3.5" />
@@ -180,19 +175,19 @@ export const BuildingsResidentsPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <span>Deed Owner:</span>
                   <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">
-                    {item.ownerName}
+                    {item.ownerName ?? 'Unavailable'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Ownership Share:</span>
                   <span className="font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                    {item.share.toFixed(2)}% (Voting weight)
+                    {item.share == null ? 'Unavailable' : `${item.share.toFixed(2)}%`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Monthly Assessment:</span>
                   <span className="font-mono font-medium text-[#202B25] dark:text-[#F1F4F0]">
-                    ${item.dues.toFixed(2)}/mo
+                    {item.dues == null ? 'Unavailable' : `$${item.dues.toFixed(2)}/mo`}
                   </span>
                 </div>
               </div>
@@ -200,11 +195,11 @@ export const BuildingsResidentsPage: React.FC = () => {
               <div className="space-y-1 text-xs text-[#78847C] dark:text-[#B1BDB4]">
                 <div className="flex items-center gap-2">
                   <Mail className="w-3.5 h-3.5" />
-                  <span>{item.email}</span>
+                  <span>{item.email || 'Unavailable'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Phone className="w-3.5 h-3.5" />
-                  <span>{item.phone}</span>
+                  <span>{item.phone || 'Unavailable'}</span>
                 </div>
               </div>
             </div>
@@ -260,7 +255,7 @@ export const BuildingsResidentsPage: React.FC = () => {
               <option value="">-- Choose Unit --</option>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
-                  Unit #{u.unitNumber} (Floor {u.floor}) - {u.status}
+                  Unit #{u.unitNumber} (Floor {u.floor ?? 'Unavailable'}) - {u.status ?? 'Unavailable'}
                 </option>
               ))}
             </select>
@@ -271,7 +266,6 @@ export const BuildingsResidentsPage: React.FC = () => {
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            required
           />
 
           <div className="flex justify-end gap-3 pt-3">
@@ -325,7 +319,7 @@ export const BuildingsResidentsPage: React.FC = () => {
               <option value="">-- Choose Unit --</option>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
-                  Unit #{u.unitNumber} - Current Owner: {u.ownerName}
+                  Unit #{u.unitNumber} - Current Owner: {u.ownerName ?? 'Unavailable'}
                 </option>
               ))}
             </select>

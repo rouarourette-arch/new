@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Mail, ArrowLeft, CheckCircle2, ShieldAlert, AlertCircle } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, KeyRound, Mail } from 'lucide-react';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
+import { authService } from '../../services/authService';
+import { PasswordSubmissionLock } from '../../services/passwordFlow';
+
+const genericResetMessage = 'If an account matches that email, password reset instructions may arrive shortly. This message is the same whether or not an account exists.';
 
 export const PasswordResetPage: React.FC = () => {
   const { resetPassword } = useAuth();
@@ -11,98 +15,40 @@ export const PasswordResetPage: React.FC = () => {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [developmentResetUrl, setDevelopmentResetUrl] = useState<string | null>(null);
+  const submitLock = useRef(new PasswordSubmissionLock());
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email) {
-      setError('Please enter your email address.');
-      return;
-    }
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isLoading || !submitLock.current.acquire()) return;
     setError('');
     setIsLoading(true);
-    const res = await resetPassword(email);
-    setIsLoading(false);
-    if (res.success) {
-      setIsSubmitted(true);
-    } else {
-      setError(res.error || 'Failed to dispatch reset link.');
+    try {
+      const result = await resetPassword(email);
+      if (!result.success) setError(result.error || 'Password recovery could not be requested.');
+      else {
+        setIsSubmitted(true);
+        if (import.meta.env.DEV) setDevelopmentResetUrl(await authService.getDevelopmentPasswordResetLink(email));
+      }
+    } catch {
+      setError('Password recovery could not be requested. Check your connection and try again.');
+    } finally {
+      submitLock.current.release();
+      setIsLoading(false);
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="text-center">
-        <h2 className="text-xl font-bold text-[#202B25] dark:text-[#F1F4F0]">
-          Reset your password
-        </h2>
-        <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] mt-1">
-          Enter your registered email address to receive recovery instructions
-        </p>
-      </div>
+  if (isSubmitted) return <div className="space-y-6 text-center">
+    <div><h1 className="text-xl font-bold text-[#202B25] dark:text-[#F1F4F0]">Check your email</h1><p className="mt-1 text-xs text-[#78847C] dark:text-[#B1BDB4]">Password recovery request received.</p></div>
+    <div role="status" className="space-y-3 rounded-2xl border border-[#234B3A]/15 bg-[#E7EFE8] p-5 text-sm text-[#234B3A] dark:border-[#8FAF9A]/30 dark:bg-[#354A3D]/50 dark:text-[#B1C9B6]"><CheckCircle2 className="mx-auto h-8 w-8" /><p>{genericResetMessage}</p></div>
+    {import.meta.env.DEV && developmentResetUrl && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"><p className="font-semibold">Local development reset link</p><p className="mt-1 text-xs">This link is available only in development and expires after one hour.</p><a href={developmentResetUrl} className="mt-2 inline-block break-all font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#234B3A]">Open password reset link</a></div>}
+    <Link to="/auth/login"><Button variant="outline" className="w-full">Back to Sign In</Button></Link>
+  </div>;
 
-      {error && (
-        <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-600 dark:text-red-300 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {isSubmitted ? (
-        <div className="p-5 rounded-2xl bg-[#E7EFE8] dark:bg-[#354A3D]/50 border border-[#234B3A]/15 dark:border-[#8FAF9A]/30 text-center space-y-3">
-          <div className="w-10 h-10 rounded-full bg-[#234B3A] text-white flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-          <h3 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">
-            Recovery Instructions Sent
-          </h3>
-          <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-            If an account is associated with <span className="font-semibold">{email}</span>, a secure one-time reset link has been dispatched.
-          </p>
-          <div className="pt-2">
-            <Link to="/auth/login">
-              <Button variant="outline" size="sm" className="w-full">
-                Back to Sign In
-              </Button>
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Input
-            label="Email Address"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            leftIcon={<Mail className="w-4 h-4" />}
-            required
-          />
-
-          <Button
-            type="submit"
-            variant="primary"
-            className="w-full"
-            isLoading={isLoading}
-          >
-            Send Recovery Link
-          </Button>
-
-          <div className="pt-2 text-center">
-            <Link
-              to="/auth/login"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#78847C] dark:text-[#B1BDB4] hover:text-[#202B25] dark:hover:text-[#F1F4F0]"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Sign In</span>
-            </Link>
-          </div>
-        </form>
-      )}
-
-      <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-900/50 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
-        <ShieldAlert className="w-4 h-4 shrink-0" />
-        <span>Password reset via email is not yet available — no SMTP endpoint is configured on this backend. Contact your platform administrator.</span>
-      </div>
-    </div>
-  );
+  return <div className="space-y-6">
+    <div className="text-center"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#E7EFE8] text-[#234B3A] dark:bg-[#202E27] dark:text-[#8FAF9A]"><KeyRound className="h-5 w-5" aria-hidden="true" /></div><h1 className="text-xl font-bold text-[#202B25] dark:text-[#F1F4F0]">Reset your password</h1><p className="mt-1 text-xs text-[#78847C] dark:text-[#B1BDB4]">Enter your email to request password recovery instructions.</p></div>
+    {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span></div>}
+    <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4"><Input label="Email Address" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" leftIcon={<Mail className="h-4 w-4" />} maxLength={255} required /><Button type="submit" className="w-full" isLoading={isLoading} disabled={isLoading}>Send Recovery Link</Button></form>
+    <div className="border-t border-[#E3EAE4] pt-4 text-center dark:border-[#354A3D]"><Link to="/auth/login" className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#78847C] hover:text-[#202B25] dark:text-[#B1BDB4] dark:hover:text-[#F1F4F0]"><ArrowLeft className="h-3.5 w-3.5" />Back to Sign In</Link></div>
+  </div>;
 };

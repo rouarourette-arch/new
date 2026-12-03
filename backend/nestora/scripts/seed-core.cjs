@@ -15,6 +15,8 @@ const PERMISSIONS = [
   { code: 'members:invite', description: 'Invite new members to workspace' },
   { code: 'members:remove', description: 'Remove members from workspace' },
   { code: 'members:update_status', description: 'Update membership status' },
+  { code: 'members:review_join_requests', description: 'Review workspace join requests' },
+  { code: 'provider_assignments:review', description: 'Review provider assignment requests' },
   // Roles & permissions
   { code: 'roles:view', description: 'View roles and assigned permissions' },
   { code: 'roles:assign', description: 'Assign roles to members' },
@@ -31,6 +33,7 @@ const PERMISSIONS = [
   { code: 'maintenance:submit', description: 'Submit maintenance requests' },
   { code: 'maintenance:view', description: 'View maintenance requests' },
   { code: 'maintenance:process', description: 'Review, accept, or reject maintenance requests' },
+  { code: 'interventions:read', description: 'View interventions in the workspace' },
   { code: 'interventions:assign', description: 'Assign interventions to service providers' },
   { code: 'interventions:update', description: 'Update intervention progress and completion' },
   { code: 'maintenance:close', description: 'Close resolved maintenance requests' },
@@ -73,7 +76,7 @@ const DEFAULT_ROLES = [
       'members:view', 'members:invite', 'members:update_status',
       'roles:view',
       'expenses:view', 'expenses:create', 'expenses:edit_all', 'expenses:approve', 'payments:record', 'reports:export',
-      'maintenance:submit', 'maintenance:view', 'maintenance:process', 'interventions:assign', 'maintenance:close',
+      'maintenance:submit', 'maintenance:view', 'maintenance:process', 'interventions:read', 'interventions:assign', 'maintenance:close',
       'announcements:publish', 'documents:manage', 'meetings:organize', 'votes:participate',
       'tasks:create', 'tasks:assign', 'tasks:update_status', 'tasks:delete', 'shopping:manage', 'bills:manage', 'reminders:manage', 'calendar:manage', 'budgets:manage'
     ],
@@ -85,7 +88,7 @@ const DEFAULT_ROLES = [
     permissions: [
       'workspace:view', 'members:view',
       'expenses:view', 'payments:record',
-      'maintenance:submit', 'maintenance:view',
+      'maintenance:submit', 'maintenance:view', 'interventions:read',
       'announcements:publish', 'documents:manage', 'votes:participate'
     ],
   },

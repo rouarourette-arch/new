@@ -74,7 +74,7 @@ describe('ExpensesService', () => {
         participants: [{ userId: 'u1' }, { userId: 'u2' }, { userId: 'u3' }],
       });
 
-      expect(result.id).toBe('exp-1');
+      expect(result?.id).toBe('exp-1');
       expect(mockPrisma.householdExpense.create).toHaveBeenCalled();
       expect(mockPrisma.expenseShare.create).toHaveBeenCalledTimes(3);
       // 2 debts generated (for u2 and u3 owing u1)

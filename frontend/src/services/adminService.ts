@@ -1,81 +1,192 @@
-/**
- * Platform Administration Service
- * Connects frontend administration interface to NestJS backend admin endpoints:
- * - Stats:        /api/admin/stats
- * - Users:        /api/admin/users
- * - Workspaces:   /api/admin/workspaces
- * - Audit Logs:   /api/admin/audit-logs
- * - Roles:        /api/admin/roles
- */
 
 import { apiClient } from './apiClient';
-import { PlatformTenant, PlatformUser, AuditLogEntry } from '../types';
+import {
+  PlatformTenant,
+  PlatformUser,
+  AuditLogEntry,
+  WorkspaceType,
+} from '../types';
+
+// =================== API RESPONSE TYPES ===================
+
+interface AdminWorkspaceResponse {
+  id: string;
+  name: string;
+  status?: string | null;
+  createdAt?: string | null;
+  building?: {
+    id?: string;
+    numberOfFloors?: number | null;
+  } | null;
+  memberships?: {
+    user?: {
+      email?: string | null;
+    } | null;
+  }[];
+}
+
+interface AdminUserResponse {
+  id: string;
+  fullName?: string | null;
+  email: string;
+  isPlatformAdmin?: boolean | null;
+  membershipsCount?: number | null;
+  isActive?: boolean | null;
+  createdAt?: string | null;
+}
+
+interface AdminListResponse<T> {
+  items: T[];
+  total: number;
+}
+
+interface AdminWorkspaceItem {
+  id: string;
+  name: string;
+  type: 'BUILDING' | 'HOUSEHOLD';
+  status?: string;
+  membersCount?: number;
+  createdAt?: string;
+}
+
+interface AdminAuditLogResponse {
+  id: string;
+  createdAt?: string | null;
+  user?: {
+    fullName?: string | null;
+    email?: string | null;
+  } | null;
+  action: string;
+  entityType?: string | null;
+  entityId?: string | null;
+}
+
+interface AdminStatsResponse {
+  [key: string]: unknown;
+}
+
+interface AdminRoleResponse {
+  id: string;
+  name: string;
+  description?: string | null;
+  permissions?: string[];
+}
+
+function requireList<T>(value: unknown, resource: string): T[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`The ${resource} response is invalid.`);
+  }
+  return value as T[];
+}
+
+// =================== MAPPERS ===================
+
+function mapTenantStatus(
+  status?: string | null,
+): PlatformTenant['status'] {
+  switch (status) {
+    case 'ACTIVE':
+      return 'HEALTHY';
+    case 'ARCHIVED':
+      return 'WARNING';
+    case 'SUSPENDED':
+      return 'SUSPENDED';
+    default:
+      return null;
+  }
+}
+
+function mapUserStatus(
+  isActive?: boolean | null,
+): PlatformUser['status'] {
+  if (isActive === true) return 'ACTIVE';
+  if (isActive === false) return 'LOCKED';
+  return null;
+}
+
+// =================== ADMIN SERVICE ===================
 
 export const adminService = {
-  async getStats(): Promise<any> {
-    const res = await apiClient.get<{ stats: any }>('/admin/stats');
-    return res.stats;
+  async getStats(): Promise<AdminStatsResponse> {
+    return apiClient.get<AdminStatsResponse>('/admin/stats');
   },
 
   async getTenants(): Promise<PlatformTenant[]> {
-    const res = await apiClient.get<{ workspaces: any[] }>('/admin/workspaces');
-    return (res.workspaces || []).map((ws: any) => ({
-      id: ws.id,
-      name: ws.name,
-      subdomain: ws.name.toLowerCase().replace(/[^a-z0-9]/g, '-'),
-      type: ws.building ? 'BUILDING' : 'LIVING',
-      ownerEmail: ws.memberships?.[0]?.user?.email || 'admin@nestora.app',
-      activeUnitsOrRooms: ws.building ? ws.building.numberOfFloors * 4 : 4,
-      monthlyRevenueEstimate: 450,
-      healthScore: 98,
-      status: (ws.status === 'SUSPENDED' ? 'SUSPENDED' : ws.status === 'ARCHIVED' ? 'WARNING' : 'HEALTHY') as 'HEALTHY' | 'WARNING' | 'SUSPENDED',
-      createdDate: ws.createdAt ? new Date(ws.createdAt).toISOString().split('T')[0] : '2026-01-01',
+    const res = await apiClient.get<AdminListResponse<AdminWorkspaceItem>>('/admin/workspaces');
+
+    return requireList<AdminWorkspaceItem>(res.items, 'platform workspaces').map((workspace) => ({
+      id: workspace.id,
+      name: workspace.name,
+      type: workspace.type === 'BUILDING' ? 'BUILDING' : 'LIVING',
+      activeUnitsOrRooms: workspace.membersCount ?? null,
+      status: mapTenantStatus(workspace.status),
+      createdDate: workspace.createdAt
+        ? new Date(workspace.createdAt).toISOString()
+        : null,
     }));
   },
 
-  async updateTenantStatus(id: string, status: 'ACTIVE' | 'ARCHIVED' | 'SUSPENDED'): Promise<void> {
-    await apiClient.patch(`/admin/workspaces/${id}/status`, { status });
+  async getWorkspaces(): Promise<AdminWorkspaceItem[]> {
+    const res = await apiClient.get<AdminListResponse<AdminWorkspaceItem>>('/admin/workspaces');
+    return requireList<AdminWorkspaceItem>(res.items, 'platform workspaces');
+  },
+
+  async updateTenantStatus(
+    id: string,
+    status: 'ACTIVE' | 'ARCHIVED' | 'SUSPENDED',
+  ): Promise<void> {
+    await apiClient.patch(
+      `/admin/workspaces/${id}/status`,
+      { status },
+    );
   },
 
   async getUsers(): Promise<PlatformUser[]> {
-    const res = await apiClient.get<{ users: any[] }>('/admin/users');
-    return (res.users || []).map((u: any) => {
-      const isPlatformAdmin = !!u.platformAdmin;
-      return {
-        id: u.id,
-        name: u.fullName || u.email,
-        email: u.email,
-        role: isPlatformAdmin ? 'PLATFORM_ADMIN' : 'RESIDENT',
-        tenantsCount: u.memberships?.length || 1,
-        mfaEnabled: true,
-        lastLogin: 'Today, 14:20',
-        status: (u.isActive ? 'ACTIVE' : 'LOCKED') as 'ACTIVE' | 'LOCKED',
-      };
-    });
-  },
+    const res = await apiClient.get<AdminListResponse<AdminUserResponse>>('/admin/users');
 
-  async updateUserStatus(id: string, isActive: boolean): Promise<void> {
-    await apiClient.patch(`/admin/users/${id}/status`, { isActive });
-  },
-
-  async getAuditLogs(): Promise<AuditLogEntry[]> {
-    const res = await apiClient.get<{ auditLogs: any[] }>('/admin/audit-logs');
-    return (res.auditLogs || []).map((log: any) => ({
-      id: log.id,
-      timestamp: log.createdAt ? new Date(log.createdAt).toISOString() : new Date().toISOString(),
-      actorName: log.user?.fullName || 'System',
-      actorEmail: log.user?.email || 'system@nestora.app',
-      actorRole: 'PLATFORM_ADMIN',
-      action: log.action,
-      category: 'SYSTEM',
-      details: `${log.entityType} ID: ${log.entityId}`,
-      ipAddress: '127.0.0.1',
-      status: 'SUCCESS',
+    return requireList<AdminUserResponse>(res.items, 'platform users').map((user) => ({
+      id: user.id,
+      name: user.fullName || user.email,
+      email: user.email,
+      role: user.isPlatformAdmin === true
+        ? 'PLATFORM_ADMIN'
+        : null,
+      isPlatformAdmin: user.isPlatformAdmin === true,
+      tenantsCount: user.membershipsCount ?? null,
+      status: mapUserStatus(user.isActive),
+      lastLogin: null as string | null,
     }));
   },
 
-  async getRoles(): Promise<any[]> {
-    const res = await apiClient.get<{ roles: any[] }>('/admin/roles');
-    return res.roles || [];
+  async updateUserStatus(
+    id: string,
+    isActive: boolean,
+  ): Promise<void> {
+    await apiClient.patch(
+      `/admin/users/${id}/status`,
+      { isActive },
+    );
+  },
+
+  async getAuditLogs(): Promise<AuditLogEntry[]> {
+    const res = await apiClient.get<AdminListResponse<AdminAuditLogResponse>>('/admin/audit-logs');
+
+    return requireList<AdminAuditLogResponse>(res.items, 'platform audit logs').map((log) => ({
+      id: log.id,
+      timestamp: log.createdAt
+        ? new Date(log.createdAt).toISOString()
+        : '',
+      actorName: log.user?.fullName ?? null,
+      actorEmail: log.user?.email ?? null,
+      action: log.action,
+      details:
+        log.entityType && log.entityId
+          ? `${log.entityType} ID: ${log.entityId}`
+          : log.entityType ?? null,
+    }));
+  },
+
+  async getRoles(): Promise<AdminRoleResponse[]> {
+    return requireList<AdminRoleResponse>(await apiClient.get<AdminRoleResponse[]>('/admin/roles'), 'platform roles');
   },
 };

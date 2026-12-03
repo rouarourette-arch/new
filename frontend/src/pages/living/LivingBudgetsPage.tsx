@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   PieChart as PieIcon,
   DollarSign,
@@ -47,23 +47,30 @@ export const LivingBudgetsPage: React.FC = () => {
 
   const [dbBudgets, setDbBudgets] = useState<PersistentBudget[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBudget, setEditingBudget] = useState<PersistentBudget | null>(null);
 
   // Form states
-  const [budgetName, setBudgetName] = useState('Groceries');
-  const [budgetAmount, setBudgetAmount] = useState('500');
+  const [budgetName, setBudgetName] = useState('');
+  const [budgetAmount, setBudgetAmount] = useState('');
   const [budgetPeriod, setBudgetPeriod] = useState('MONTHLY');
+  const [budgetStartDate, setBudgetStartDate] = useState('');
+  const [budgetEndDate, setBudgetEndDate] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const budgetsRequestId = useRef(0);
 
   // Load budgets from PostgreSQL
   const loadBudgets = useCallback(async () => {
+    const requestId = ++budgetsRequestId.current;
+    setDbBudgets([]);
+    setLoadError(null);
     if (!activeWorkspace?.id) return;
     setIsLoading(true);
     try {
       const fetched = await livingService.getBudgets(activeWorkspace.id);
-      if (fetched && fetched.length > 0) {
-        setDbBudgets(
+      if (requestId !== budgetsRequestId.current) return;
+      setDbBudgets(
           fetched.map((b: any) => ({
             id: b.id,
             name: b.name,
@@ -72,38 +79,14 @@ export const LivingBudgetsPage: React.FC = () => {
             startDate: b.startDate,
             endDate: b.endDate,
           }))
-        );
-      } else {
-        // Initialize sensible default monthly caps in database if empty
-        const defaults = [
-          { name: 'Groceries', amount: 650 },
-          { name: 'Utilities', amount: 320 },
-          { name: 'Supplies', amount: 120 },
-          { name: 'Maintenance', amount: 150 },
-          { name: 'Entertainment', amount: 200 },
-        ];
-        const createdList = [];
-        for (const item of defaults) {
-          const created = await livingService.createBudget(activeWorkspace.id, {
-            name: item.name,
-            amount: item.amount,
-            period: 'MONTHLY',
-            startDate: '2026-11-01',
-            endDate: '2026-11-30',
-          });
-          createdList.push({
-            id: created.id,
-            name: created.name,
-            amount: Number(created.amount),
-            period: created.period,
-          });
-        }
-        setDbBudgets(createdList);
-      }
+      );
     } catch (err) {
-      console.warn('Failed to load budgets from backend:', err);
+      if (requestId !== budgetsRequestId.current) return;
+      setDbBudgets([]);
+      setLoadError('Budgets could not be loaded. Please try again.');
+      console.error('Failed to load budgets from backend:', err);
     } finally {
-      setIsLoading(false);
+      if (requestId === budgetsRequestId.current) setIsLoading(false);
     }
   }, [activeWorkspace?.id]);
 
@@ -144,26 +127,23 @@ export const LivingBudgetsPage: React.FC = () => {
   const donutData = useMemo(() => {
     return budgets.map((b) => ({
       label: b.category,
-      value: b.spent > 0 ? b.spent : 0.01, // Keep non-zero for visual chart ring
+      value: b.spent,
       color: b.color,
     }));
   }, [budgets]);
 
   const barData = useMemo(() => {
-    return [
-      { label: 'Aug', value: 890, secondaryValue: totalLimit || 1200 },
-      { label: 'Sep', value: 940, secondaryValue: totalLimit || 1200 },
-      { label: 'Oct', value: 1020, secondaryValue: totalLimit || 1400 },
-      { label: 'Nov (Mtd)', value: totalSpent, secondaryValue: totalLimit },
-    ];
+    return totalLimit > 0 ? [{ label: 'Current period', value: totalSpent, secondaryValue: totalLimit }] : [];
   }, [totalSpent, totalLimit]);
 
   // Modal Handlers
   const openCreateModal = () => {
     setEditingBudget(null);
-    setBudgetName('Groceries');
-    setBudgetAmount('500');
+    setBudgetName('');
+    setBudgetAmount('');
     setBudgetPeriod('MONTHLY');
+    setBudgetStartDate('');
+    setBudgetEndDate('');
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -173,6 +153,8 @@ export const LivingBudgetsPage: React.FC = () => {
     setBudgetName(budget.name);
     setBudgetAmount(String(budget.amount));
     setBudgetPeriod(budget.period || 'MONTHLY');
+    setBudgetStartDate(budget.startDate?.slice(0, 10) ?? '');
+    setBudgetEndDate(budget.endDate?.slice(0, 10) ?? '');
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -184,6 +166,10 @@ export const LivingBudgetsPage: React.FC = () => {
 
     if (isNaN(num) || num <= 0) {
       setFormError('Please enter a valid positive budget limit amount.');
+      return;
+    }
+    if (!editingBudget && (!budgetStartDate || !budgetEndDate || budgetStartDate > budgetEndDate)) {
+      setFormError('Enter a valid start and end date for this budget.');
       return;
     }
     if (!activeWorkspace?.id) return;
@@ -200,8 +186,8 @@ export const LivingBudgetsPage: React.FC = () => {
           name: budgetName,
           amount: num,
           period: budgetPeriod,
-          startDate: '2026-11-01',
-          endDate: '2026-11-30',
+          startDate: budgetStartDate,
+          endDate: budgetEndDate,
         });
       }
       setIsModalOpen(false);
@@ -247,6 +233,9 @@ export const LivingBudgetsPage: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {loadError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">{loadError}</p>}
+      {isLoading && <p role="status" className="text-sm text-[#78847C] dark:text-[#B1BDB4]">Loading budgets…</p>}
 
       {/* Top Level KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -310,27 +299,19 @@ export const LivingBudgetsPage: React.FC = () => {
             Actual recorded spending across major household accounts this cycle
           </p>
           <div className="pt-2 flex justify-center">
-            <DonutChart
-              data={donutData}
-              centerValue={`$${totalSpent.toFixed(0)}`}
-              centerLabel="Total Spent"
-            />
+            {donutData.some((item) => item.value > 0) ? <DonutChart data={donutData} centerValue={`$${totalSpent.toFixed(0)}`} centerLabel="Total Spent" /> : <p className="py-12 text-sm text-[#78847C] dark:text-[#B1BDB4]">No recorded spending for these budgets.</p>}
           </div>
         </Card>
 
         <Card className="space-y-4">
           <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
-            Multi-Month Spending vs Budget Cap
+            Current Period Spending vs Budget Cap
           </h2>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-            Historical trajectory comparison over recent billing cycles
+            Multi-period history is unavailable from the current budget contract.
           </p>
           <div className="pt-4">
-            <BarChart
-              data={barData}
-              primaryLabel="Actual Spend"
-              secondaryLabel="Agreed Budget Cap"
-            />
+            {barData.length ? <BarChart data={barData} primaryLabel="Actual Spend" secondaryLabel="Agreed Budget Cap" /> : <p className="py-12 text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">No budget cap or spending data available.</p>}
           </div>
         </Card>
       </div>
@@ -347,6 +328,7 @@ export const LivingBudgetsPage: React.FC = () => {
         </div>
 
         <div className="divide-y divide-[#E3EAE4] dark:divide-[#354A3D]">
+          {!isLoading && !loadError && budgets.length === 0 && <p className="p-6 text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">No budgets have been created for this workspace.</p>}
           {budgets.map((b) => {
             const pct = b.limit > 0 ? Math.min(100, Math.round((b.spent / b.limit) * 100)) : 0;
             const isNearCap = pct >= 85;
@@ -422,18 +404,17 @@ export const LivingBudgetsPage: React.FC = () => {
             </div>
           )}
 
-          <Select
-            label="Spending Category"
+          <Input
+            label="Budget Name"
             value={budgetName}
             onChange={(e) => setBudgetName(e.target.value)}
-          >
-            <option value="Groceries">Groceries</option>
-            <option value="Utilities">Utilities</option>
-            <option value="Supplies">Supplies</option>
-            <option value="Maintenance">Maintenance</option>
-            <option value="Entertainment">Entertainment</option>
-            <option value="Other">Other Expenses</option>
-          </Select>
+            required
+          />
+
+          {!editingBudget && <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input label="Start Date" type="date" value={budgetStartDate} onChange={(e) => setBudgetStartDate(e.target.value)} required />
+            <Input label="End Date" type="date" value={budgetEndDate} onChange={(e) => setBudgetEndDate(e.target.value)} required />
+          </div>}
 
           <Input
             label="Monthly Spending Ceiling ($)"

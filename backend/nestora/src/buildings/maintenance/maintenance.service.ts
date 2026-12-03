@@ -154,13 +154,28 @@ export class MaintenanceService {
   // Service Providers
   // -------------------------------------------------------------
 
-  async createServiceProvider(dto: CreateServiceProviderDto) {
+  async createServiceProvider(buildingId: string, dto: CreateServiceProviderDto) {
+    if (dto.userId) {
+      const linkedProfile = await this.prisma.providerProfile.findFirst({
+        where: { userId: dto.userId, isActive: true, user: { isActive: true } },
+        select: { user: { select: { email: true } } },
+      });
+      if (!linkedProfile || linkedProfile.user.email.toLowerCase() !== dto.email.trim().toLowerCase()) {
+        throw new BadRequestException('A linked provider must have an active provider profile and matching account email');
+      }
+      const approvedAssignment = await this.prisma.providerAssignment.findFirst({
+        where: { workspaceId: buildingId, status: 'APPROVED', providerProfile: { userId: dto.userId, isActive: true } },
+        select: { id: true },
+      });
+      if (!approvedAssignment) throw new BadRequestException('A linked provider must have an approved assignment to this building');
+    }
     return this.prisma.serviceProvider.create({
       data: {
         companyName: dto.companyName.trim(),
         contactName: dto.contactName.trim(),
         phone: dto.phone.trim(),
         email: dto.email.trim().toLowerCase(),
+        ...(dto.userId ? { userId: dto.userId } : {}),
       },
     });
   }
@@ -369,22 +384,31 @@ export class MaintenanceService {
 
   async findAllInterventions(
     buildingId: string,
-    userEmail: string,
-    userRoles: string[],
+    userId: string,
+    workspaceRole: string,
   ) {
-    const isProviderOnly =
-      userRoles.includes('PROVIDER') &&
-      !userRoles.includes('OWNER') &&
-      !userRoles.includes('MANAGER');
-
     const where: any = {
       maintenanceRequest: { buildingId },
     };
 
-    if (isProviderOnly) {
-      where.serviceProvider = {
-        email: { equals: userEmail, mode: 'insensitive' },
-      };
+    if (workspaceRole === 'PROVIDER') {
+      const assignment = await this.prisma.providerAssignment.findFirst({
+        where: {
+          workspaceId: buildingId,
+          status: 'APPROVED',
+          workspace: { status: 'ACTIVE' },
+          providerProfile: {
+            userId,
+            isActive: true,
+            user: { isActive: true },
+          },
+        },
+        select: { id: true },
+      });
+      if (!assignment) {
+        throw new ForbiddenException('An active approved provider assignment is required');
+      }
+      where.serviceProvider = { userId };
     }
 
     return this.prisma.intervention.findMany({

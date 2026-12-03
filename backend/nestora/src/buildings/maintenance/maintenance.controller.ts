@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -121,10 +122,12 @@ export class MaintenanceController {
   @ApiOperation({ summary: 'Register a new service provider' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   async createServiceProvider(
+    @Param('workspaceId') workspaceId: string,
     @Body() dto: CreateServiceProviderDto,
   ) {
-    const serviceProvider = await this.maintenanceService.createServiceProvider(dto);
-    return { serviceProvider };
+    const serviceProvider = await this.maintenanceService.createServiceProvider(workspaceId, dto);
+    // `provider` is retained as a response alias for older maintenance clients.
+    return { serviceProvider, provider: serviceProvider };
   }
 
   @Get('service-providers')
@@ -211,21 +214,18 @@ export class MaintenanceController {
 
   @Get('interventions')
   @UseGuards(PermissionsGuard)
-  @RequirePermissions('interventions:update')
-  @ApiOperation({ summary: 'List interventions (restricted to assigned provider for service providers)' })
+  @RequirePermissions('interventions:read')
+  @ApiOperation({ summary: 'List interventions for members with read access; providers use their approved assignment operations route' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   async findAllInterventions(
     @Param('workspaceId') workspaceId: string,
     @CurrentUser() user: any,
+    @Req() request: { workspaceRole?: string },
   ) {
-    const roles = (user.memberships || [])
-      .filter((m: any) => m.workspaceId === workspaceId)
-      .map((m: any) => m.role?.name || '');
-
     const interventions = await this.maintenanceService.findAllInterventions(
       workspaceId,
-      user.email,
-      roles,
+      user.id,
+      request.workspaceRole || '',
     );
     return { interventions };
   }

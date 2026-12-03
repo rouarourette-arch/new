@@ -1,12 +1,7 @@
+
 /**
  * Living Domain Service
- * Connects frontend household management to NestJS backend endpoints:
- * - Expenses & Split Engine: /api/households/:workspaceId/expenses
- * - Debts & Settlements:    /api/households/:workspaceId/debts
- * - Tasks & Chores:         /api/households/:workspaceId/tasks
- * - Shopping Lists & Items: /api/households/:workspaceId/shopping-lists
- * - Bills & Reminders:      /api/households/:workspaceId/bills
- * - Budgets & Spending:     /api/households/:workspaceId/budgets
+ * Connects frontend household management to NestJS backend endpoints.
  */
 
 import { apiClient } from './apiClient';
@@ -20,7 +15,37 @@ import {
   DiscussionComment,
   ChatConversation,
   ChatMessage,
+  LivingRule,
+  LivingMaintenanceRequest,
+  RoommateOnboardingItem,
+  GuestEntry,
+  SharedFacility,
+  FacilityReservation,
 } from '../types';
+
+type ApiRecord = Record<string, any>;
+
+function requireArray<T>(value: unknown, resource: string): T[] {
+  if (!Array.isArray(value)) throw new Error(`The ${resource} response is invalid.`);
+  return value as T[];
+}
+
+export interface LivingReminder {
+  id: string;
+  title: string;
+  message: string;
+  reminderDate: string;
+  isCompleted: boolean;
+  category: string;
+  createdAt: string;
+  createdBy?: { fullName: string };
+}
+
+export interface LivingShoppingList {
+  id: string;
+  name: string;
+  items: ApiRecord[];
+}
 
 export interface CreateExpensePayload {
   title: string;
@@ -29,7 +54,11 @@ export interface CreateExpensePayload {
   category: string;
   payerUserId?: string;
   splitMethod: 'EQUAL' | 'PERCENTAGE' | 'EXACT';
-  participants: { userId: string; percentage?: number; amount?: number }[];
+  participants: {
+    userId: string;
+    percentage?: number;
+    amount?: number;
+  }[];
   description?: string;
 }
 
@@ -48,424 +77,812 @@ export interface CreateBillPayload {
   isRecurring?: boolean;
 }
 
+const toDateString = (value?: string | Date | null): string => {
+  if (!value) return '';
+
+  const date = value instanceof Date ? value : new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+
+  return date.toISOString().split('T')[0];
+};
+
+const mapExpense = (exp: ApiRecord): Expense => ({
+  id: exp.id,
+  title: exp.title,
+  category: exp.category,
+  amount: Number(exp.amount),
+  paidById: exp.payerUserId ?? exp.payer?.id ?? '',
+  paidByName: exp.payer?.fullName ?? exp.payer?.name ?? null,
+  date: toDateString(exp.expenseDate ?? exp.date),
+  splitType: exp.splitMethod ?? exp.splitType,
+  splitWith: (exp.shares ?? []).map((share: ApiRecord) => ({
+    memberId: share.userId,
+    memberName: share.user?.fullName ?? share.user?.name ?? null,
+    shareAmount: Number(share.shareAmount),
+    settled: share.isPaid,
+  })),
+  notes: exp.description ?? null,
+});
+
+const mapTask = (task: ApiRecord): ChoreTask => {
+  const assignees = task.assignees ?? [];
+  const firstAssignee = assignees[0];
+
+  return {
+    id: task.id,
+    title: task.title,
+    description: task.description ?? null,
+    area: task.area ?? null,
+    frequency: task.frequency ?? null,
+    assignedToId: firstAssignee?.id ?? firstAssignee?.userId ?? null,
+    assignedToName:
+      firstAssignee?.fullName ?? firstAssignee?.name ?? null,
+    assignedAvatar: firstAssignee?.avatarUrl ?? null,
+    dueDate: toDateString(task.dueDate),
+    lastCompletedDate: toDateString(task.lastCompletedAt),
+    status: task.status,
+    priority: task.priority ?? null,
+    points: task.points ?? null,
+  };
+};
+
+const mapBill = (bill: ApiRecord): BillReminder => ({
+  id: bill.id,
+  title: bill.name,
+  provider: bill.provider ?? null,
+  amount: Number(bill.amount),
+  dueDate: toDateString(bill.dueDate),
+  frequency: bill.frequency ?? (bill.isRecurring ? 'Monthly' : 'One-Time'),
+  category: bill.category ?? null,
+  status: bill.status,
+  autoRemindDays: bill.autoRemindDays ?? null,
+});
+
+const mapRule = (rule: ApiRecord): LivingRule => ({
+  id: rule.id,
+  title: rule.title,
+  description: rule.description,
+  category: rule.category,
+  updatedDate: toDateString(rule.updatedAt),
+  agreedByCount: rule.agreedByCount ?? null,
+  totalMembers: rule.totalMembers ?? null,
+  isActive: rule.isActive,
+  hasUserAgreed: rule.hasUserAgreed ?? null,
+  author: rule.author ?? null,
+});
+
+const mapOnboardingItem = (item: ApiRecord): RoommateOnboardingItem => ({
+  id: item.id,
+  roommateName: item.roommateName,
+  email: item.email,
+  roomOrUnit: item.roomOrUnit,
+  moveInDate: toDateString(item.moveInDate),
+  assignedKeys: item.assignedKeys ?? null,
+  welcomeGuideAcknowledged: item.welcomeGuideAcknowledged ?? null,
+  checklistStatus: item.checklistStatus,
+  notes: item.notes ?? null,
+  completedAt: item.completedAt ?? null,
+  completedBy: item.completedBy ?? null,
+  assignedTo: item.assignedTo ?? null,
+});
+
+const mapMaintenanceRequest = (request: ApiRecord): LivingMaintenanceRequest => ({
+  id: request.id,
+  title: request.title,
+  category: request.category,
+  urgency: request.urgency,
+  requestedByName:
+    request.requestedBy?.fullName ??
+    request.requestedBy?.name ??
+    null,
+  room: request.room ?? null,
+  status: request.status,
+  dateSubmitted: toDateString(request.createdAt),
+  description: request.description,
+  resolvedAt: request.resolvedAt ?? null,
+});
+
+const mapGuest = (guest: ApiRecord): GuestEntry => ({
+  id: guest.id,
+  guestName: guest.guestName,
+  arrivalDate: toDateString(guest.arrivalDate),
+  departureDate: toDateString(guest.departureDate),
+  notes: guest.notes ?? null,
+  status: guest.status,
+  host: guest.host ?? null,
+});
+
+const mapFacility = (facility: ApiRecord): SharedFacility => ({
+  id: facility.id,
+  name: facility.name,
+  location: facility.location ?? null,
+  hours: facility.hours ?? null,
+  equipment: facility.equipment ?? null,
+  guidelines: facility.guidelines ?? null,
+  status: facility.status ?? null,
+  description: facility.description ?? null,
+  inspections: facility.inspections,
+  issues: facility.issues,
+  reservations: facility.reservations,
+});
+
+const mapReservation = (reservation: ApiRecord): FacilityReservation => ({
+  id: reservation.id,
+  facilityId: reservation.facilityId,
+  title: reservation.title,
+  startTime: reservation.startTime,
+  endTime: reservation.endTime,
+  status: reservation.status,
+  notes: reservation.notes ?? null,
+  reserver: reservation.reserver ?? null,
+  facility: reservation.facility ?? null,
+});
+
 export const livingService = {
   // ----------------- Expenses -----------------
+
   async getExpenses(workspaceId: string): Promise<Expense[]> {
-    const res = await apiClient.get<{ expenses: any[] }>(`/households/${workspaceId}/expenses`);
-    return (res.expenses || []).map((exp: any) => ({
-      id: exp.id,
-      title: exp.title,
-      category: exp.category as any,
-      amount: Number(exp.amount),
-      paidById: exp.shares?.[0]?.userId || 'usr_sarah',
-      paidByName: exp.shares?.[0]?.user?.fullName || 'Sarah Lin',
-      date: exp.expenseDate ? new Date(exp.expenseDate).toISOString().split('T')[0] : '2026-11-01',
-      splitType: 'EQUAL',
-      splitWith: (exp.shares || []).map((s: any) => ({
-        memberId: s.userId,
-        memberName: s.user?.fullName || 'Roommate',
-        shareAmount: Number(s.shareAmount),
-        settled: s.isPaid,
-      })),
-      notes: exp.description,
-    }));
+    const res = await apiClient.get<{ expenses: ApiRecord[] }>(
+      `/households/${workspaceId}/expenses`
+    );
+
+    return requireArray<ApiRecord>(res.expenses, 'household expenses').map(mapExpense);
   },
 
-  async createExpense(workspaceId: string, payload: CreateExpensePayload): Promise<Expense> {
-    const res = await apiClient.post<{ expense: any }>(`/households/${workspaceId}/expenses`, {
-      title: payload.title,
-      amount: payload.amount,
-      category: payload.category,
-      splitMethod: payload.splitMethod,
-      participants: payload.participants,
-      payerUserId: payload.payerUserId,
-      expenseDate: payload.date || new Date().toISOString().split('T')[0],
-      description: payload.description,
-    });
+  async createExpense(
+    workspaceId: string,
+    payload: CreateExpensePayload
+  ): Promise<Expense> {
+    const res = await apiClient.post<{ expense: ApiRecord }>(
+      `/households/${workspaceId}/expenses`,
+      {
+        title: payload.title,
+        amount: payload.amount,
+        category: payload.category,
+        splitMethod: payload.splitMethod,
+        participants: payload.participants,
+        payerUserId: payload.payerUserId,
+        expenseDate: payload.date,
+        description: payload.description,
+      }
+    );
 
-    const exp = res.expense;
-    return {
-      id: exp.id,
-      title: exp.title,
-      category: exp.category as any,
-      amount: Number(exp.amount),
-      paidById: exp.shares?.[0]?.userId || 'usr_sarah',
-      paidByName: exp.shares?.[0]?.user?.fullName || 'Sarah Lin',
-      date: exp.expenseDate ? new Date(exp.expenseDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-      splitType: payload.splitMethod,
-      splitWith: (exp.shares || []).map((s: any) => ({
-        memberId: s.userId,
-        memberName: s.user?.fullName || 'Roommate',
-        shareAmount: Number(s.shareAmount),
-        settled: s.isPaid,
-      })),
-    };
+    return mapExpense(res.expense);
   },
 
-  async deleteExpense(workspaceId: string, expenseId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/expenses/${expenseId}`);
+  async deleteExpense(
+    workspaceId: string,
+    expenseId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/expenses/${expenseId}`
+    );
   },
 
-  async getExpenseById(workspaceId: string, expenseId: string): Promise<any> {
-    const res = await apiClient.get<{ expense: any }>(`/households/${workspaceId}/expenses/${expenseId}`);
+  async getExpenseById(
+    workspaceId: string,
+    expenseId: string
+  ): Promise<ApiRecord> {
+    const res = await apiClient.get<{ expense: ApiRecord }>(
+      `/households/${workspaceId}/expenses/${expenseId}`
+    );
+
     return res.expense;
   },
 
-  async updateExpense(workspaceId: string, expenseId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ expense: any }>(`/households/${workspaceId}/expenses/${expenseId}`, payload);
+  async updateExpense(
+    workspaceId: string,
+    expenseId: string,
+    payload: ApiRecord
+  ): Promise<ApiRecord> {
+    const res = await apiClient.patch<{ expense: ApiRecord }>(
+      `/households/${workspaceId}/expenses/${expenseId}`,
+      payload
+    );
+
     return res.expense;
   },
 
   // ----------------- Debts & Settlements -----------------
-  async getDebts(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ debts: any[] }>(`/households/${workspaceId}/debts`);
-    return res.debts || [];
+
+  async getDebts(workspaceId: string): Promise<ApiRecord[]> {
+    const res = await apiClient.get<{ debts: ApiRecord[] }>(
+      `/households/${workspaceId}/debts`
+    );
+
+    return requireArray<ApiRecord>(res.debts, 'household debts');
   },
 
-  async getDebtsSummary(workspaceId: string): Promise<any> {
-    const res = await apiClient.get<{ summary: any }>(`/households/${workspaceId}/debts/summary`);
-    return res.summary;
+  async getDebtsSummary(workspaceId: string): Promise<ApiRecord | null> {
+    const res = await apiClient.get<{ summary: ApiRecord }>(
+      `/households/${workspaceId}/debts/summary`
+    );
+
+    return res.summary ?? null;
   },
 
-  async getSettlements(workspaceId: string): Promise<InternalSettlement[]> {
-    const res = await apiClient.get<{ settlements: any[] }>(`/households/${workspaceId}/debts/settlements`);
-    return (res.settlements || []).map((s: any) => ({
-      id: s.id,
-      fromMemberId: s.debt?.debtorId || '',
-      fromMemberName: s.debt?.debtor?.fullName || 'Debtor',
-      toMemberId: s.debt?.creditorId || '',
-      toMemberName: s.debt?.creditor?.fullName || 'Creditor',
-      amount: Number(s.amount),
-      note: s.note || 'Settlement payment',
-      date: s.settlementDate ? new Date(s.settlementDate).toISOString().split('T')[0] : '2026-11-01',
-      status: 'CONFIRMED',
+  async getSettlements(
+    workspaceId: string
+  ): Promise<InternalSettlement[]> {
+    const res = await apiClient.get<{ settlements: ApiRecord[] }>(
+      `/households/${workspaceId}/debts/settlements`
+    );
+
+    return requireArray<ApiRecord>(res.settlements, 'household settlements').map((settlement) => ({
+      id: settlement.id,
+      fromMemberId: settlement.debt?.debtorId ?? '',
+      fromMemberName:
+        settlement.debt?.debtor?.fullName ??
+        settlement.debt?.debtor?.name ??
+        null,
+      toMemberId: settlement.debt?.creditorId ?? '',
+      toMemberName:
+        settlement.debt?.creditor?.fullName ??
+        settlement.debt?.creditor?.name ??
+        null,
+      amount: Number(settlement.amount),
+      note: settlement.note ?? null,
+      date: toDateString(
+        settlement.settlementDate ?? settlement.createdAt
+      ),
+      status: settlement.status,
     }));
   },
 
   async recordSettlement(
     workspaceId: string,
     debtId: string,
-    payload: { amount: number; method: string; note?: string; settlementDate?: string }
-  ): Promise<any> {
-    const res = await apiClient.post(`/households/${workspaceId}/debts/${debtId}/settlements`, {
-      amount: payload.amount,
-      method: payload.method || 'CASH',
-      note: payload.note,
-      settlementDate: payload.settlementDate || new Date().toISOString().split('T')[0],
-    });
-    return res;
+    payload: {
+      amount: number;
+      method: string;
+      note?: string;
+      settlementDate?: string;
+    }
+  ): Promise<ApiRecord> {
+    return apiClient.post(
+      `/households/${workspaceId}/debts/${debtId}/settlements`,
+      {
+        amount: payload.amount,
+        method: payload.method,
+        note: payload.note,
+        settlementDate: payload.settlementDate,
+      }
+    );
   },
 
   // ----------------- Tasks -----------------
+
   async getTasks(workspaceId: string): Promise<ChoreTask[]> {
-    const res = await apiClient.get<{ tasks: any[] }>(`/households/${workspaceId}/tasks`);
-    return (res.tasks || []).map((t: any) => {
-      const assignee = t.assignees?.[0];
-      return {
-        id: t.id,
-        title: t.title,
-        description: t.description || '',
-        area: 'Living Room',
-        frequency: 'Weekly',
-        assignedToId: assignee?.id || '',
-        assignedToName: assignee?.fullName || 'Unassigned',
-        assignedAvatar: '',
-        dueDate: t.dueDate ? new Date(t.dueDate).toISOString().split('T')[0] : '2026-11-15',
-        status: (t.status === 'COMPLETED' ? 'COMPLETED' : t.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'TODO') as 'TODO' | 'IN_PROGRESS' | 'COMPLETED',
-        points: 15,
-      };
-    });
+    const res = await apiClient.get<{ tasks: ApiRecord[] }>(
+      `/households/${workspaceId}/tasks`
+    );
+
+    return requireArray<ApiRecord>(res.tasks, 'household tasks').map(mapTask);
   },
 
-  async createTask(workspaceId: string, payload: CreateTaskPayload): Promise<ChoreTask> {
-    const taskBody: any = {
+  async createTask(
+    workspaceId: string,
+    payload: CreateTaskPayload
+  ): Promise<ChoreTask> {
+    const body: ApiRecord = {
       title: payload.title,
-      priority: payload.priority || 'MEDIUM',
+      priority: payload.priority,
     };
-    if (payload.description) taskBody.description = payload.description;
-    if (payload.dueDate) taskBody.dueDate = payload.dueDate;
-    if (payload.assigneeIds && payload.assigneeIds.length > 0) {
-      taskBody.assignedUserIds = payload.assigneeIds;
+
+    if (payload.description !== undefined) {
+      body.description = payload.description;
     }
 
-    const res = await apiClient.post<{ task: any }>(`/households/${workspaceId}/tasks`, taskBody);
+    if (payload.dueDate !== undefined) {
+      body.dueDate = payload.dueDate;
+    }
 
-    const t = res.task;
-    const assignee = t.assignees?.[0];
-    return {
-      id: t.id,
-      title: t.title,
-      description: t.description || '',
-      area: 'Living Room',
-      frequency: 'Weekly',
-      assignedToId: assignee?.id || '',
-      assignedToName: assignee?.fullName || 'Unassigned',
-      assignedAvatar: '',
-      dueDate: t.dueDate ? new Date(t.dueDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-      status: 'TODO',
-      points: 15,
-    };
+    if (payload.assigneeIds !== undefined) {
+      body.assignedUserIds = payload.assigneeIds;
+    }
+
+    const res = await apiClient.post<{ task: ApiRecord }>(
+      `/households/${workspaceId}/tasks`,
+      body
+    );
+
+    return mapTask(res.task);
   },
 
-  async updateTaskStatus(workspaceId: string, taskId: string, status: string): Promise<void> {
-    await apiClient.patch(`/households/${workspaceId}/tasks/${taskId}/status`, {
-      status,
-    });
+  async updateTaskStatus(
+    workspaceId: string,
+    taskId: string,
+    status: string
+  ): Promise<void> {
+    await apiClient.patch(
+      `/households/${workspaceId}/tasks/${taskId}/status`,
+      { status }
+    );
   },
 
-  async updateTask(workspaceId: string, taskId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ task: any }>(`/households/${workspaceId}/tasks/${taskId}`, payload);
+  async updateTask(
+    workspaceId: string,
+    taskId: string,
+    payload: ApiRecord
+  ): Promise<ApiRecord> {
+    const res = await apiClient.patch<{ task: ApiRecord }>(
+      `/households/${workspaceId}/tasks/${taskId}`,
+      payload
+    );
+
     return res.task;
   },
 
-  async deleteTask(workspaceId: string, taskId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/tasks/${taskId}`);
+  async deleteTask(
+    workspaceId: string,
+    taskId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/tasks/${taskId}`
+    );
   },
 
   // ----------------- Shopping Lists -----------------
-  async getShoppingLists(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ lists: any[] }>(`/households/${workspaceId}/shopping-lists`);
-    return res.lists || [];
+
+  async getShoppingLists(workspaceId: string): Promise<LivingShoppingList[]> {
+    const res = await apiClient.get<{ lists: ApiRecord[] }>(
+      `/households/${workspaceId}/shopping-lists`
+    );
+
+    return requireArray<ApiRecord>(res.lists, 'shopping lists').map((list) => ({
+      id: list.id,
+      name: list.name,
+      items: list.items ?? [],
+    }));
   },
 
-  async createShoppingList(workspaceId: string, name: string): Promise<any> {
-    const res = await apiClient.post<{ list: any }>(`/households/${workspaceId}/shopping-lists`, { name });
-    return res.list;
+  async createShoppingList(
+    workspaceId: string,
+    name: string
+  ): Promise<LivingShoppingList> {
+    const res = await apiClient.post<{ list: ApiRecord }>(
+      `/households/${workspaceId}/shopping-lists`,
+      { name }
+    );
+
+    return { id: res.list.id, name: res.list.name, items: res.list.items ?? [] };
   },
 
-  async updateShoppingList(workspaceId: string, listId: string, name: string): Promise<any> {
-    const res = await apiClient.patch<{ list: any }>(`/households/${workspaceId}/shopping-lists/${listId}`, { name });
-    return res.list;
+  async updateShoppingList(
+    workspaceId: string,
+    listId: string,
+    name: string
+  ): Promise<LivingShoppingList> {
+    const res = await apiClient.patch<{ list: ApiRecord }>(
+      `/households/${workspaceId}/shopping-lists/${listId}`,
+      { name }
+    );
+
+    return { id: res.list.id, name: res.list.name, items: res.list.items ?? [] };
   },
 
-  async deleteShoppingList(workspaceId: string, listId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/shopping-lists/${listId}`);
+  async deleteShoppingList(
+    workspaceId: string,
+    listId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/shopping-lists/${listId}`
+    );
   },
 
-  async getShoppingItems(workspaceId: string): Promise<ShoppingItem[]> {
+  async getShoppingItems(
+    workspaceId: string
+  ): Promise<ShoppingItem[]> {
     const lists = await this.getShoppingLists(workspaceId);
-    const items: ShoppingItem[] = [];
-    for (const list of lists) {
-      for (const item of list.items || []) {
-        items.push({
-          id: item.id,
-          name: item.name,
-          category: 'Household',
-          quantity: String(item.quantity || 1),
-          addedById: item.addedById || '',
-          addedByName: item.addedBy?.fullName || 'Roommate',
-          urgent: false,
-          purchased: !!item.isPurchased,
-        });
-      }
-    }
-    return items;
+
+    return lists.flatMap((list) =>
+      (list.items ?? []).map((item: ApiRecord) => ({
+        id: item.id,
+        name: item.name,
+        category: item.category ?? null,
+        quantity:
+          item.quantity !== undefined && item.quantity !== null
+            ? String(item.quantity)
+            : null,
+        addedById: item.addedById ?? item.addedBy?.id ?? null,
+        addedByName:
+          item.addedBy?.fullName ??
+          item.addedBy?.name ??
+          null,
+        urgent: item.urgent ?? null,
+        estimatedCost: item.estimatedCost ?? null,
+        assignedTo: item.assignedTo ?? null,
+        purchased: item.isPurchased,
+      }))
+    );
   },
 
-  async addShoppingItem(workspaceId: string, listId: string, name: string, quantity: number = 1): Promise<any> {
-    const res = await apiClient.post(`/households/${workspaceId}/shopping-lists/${listId}/items`, {
-      name,
-      quantity,
-    });
-    return res;
+  async addShoppingItem(
+    workspaceId: string,
+    listId: string,
+    name: string,
+    quantity = 1
+  ): Promise<ApiRecord> {
+    return apiClient.post(
+      `/households/${workspaceId}/shopping-lists/${listId}/items`,
+      { name, quantity }
+    );
   },
 
   async updateShoppingItem(
     workspaceId: string,
     listId: string,
     itemId: string,
-    payload: { name?: string; quantity?: number; isPurchased?: boolean }
-  ): Promise<any> {
-    const res = await apiClient.patch(`/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}`, payload);
-    return res;
+    payload: {
+      name?: string;
+      quantity?: number;
+      isPurchased?: boolean;
+    }
+  ): Promise<ApiRecord> {
+    return apiClient.patch(
+      `/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}`,
+      payload
+    );
   },
 
-  async toggleShoppingItem(workspaceId: string, listId: string, itemId: string, isPurchased: boolean): Promise<any> {
-    const res = await apiClient.patch(`/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}`, {
-      isPurchased,
-    });
-    return res;
+  async toggleShoppingItem(
+    workspaceId: string,
+    listId: string,
+    itemId: string,
+    isPurchased: boolean
+  ): Promise<ApiRecord> {
+    return apiClient.patch(
+      `/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}`,
+      { isPurchased }
+    );
   },
 
-  async deleteShoppingItem(workspaceId: string, listId: string, itemId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}`);
+  async deleteShoppingItem(
+    workspaceId: string,
+    listId: string,
+    itemId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}`
+    );
   },
 
   // ----------------- Bills -----------------
+
   async getBills(workspaceId: string): Promise<BillReminder[]> {
-    const res = await apiClient.get<{ bills: any[] }>(`/households/${workspaceId}/bills`);
-    return (res.bills || []).map((b: any) => ({
-      id: b.id,
-      title: b.name,
-      provider: 'Utility Service',
-      amount: Number(b.amount),
-      dueDate: b.dueDate ? new Date(b.dueDate).toISOString().split('T')[0] : '2026-11-20',
-      frequency: b.isRecurring ? 'Monthly' : 'One-Time',
-      category: 'Electricity',
-      status: (b.status === 'PAID' ? 'PAID' : 'PENDING') as 'PAID' | 'PENDING',
-      autoRemindDays: 3,
-    }));
+    const res = await apiClient.get<{ bills: ApiRecord[] }>(
+      `/households/${workspaceId}/bills`
+    );
+
+    return requireArray<ApiRecord>(res.bills, 'household bills').map(mapBill);
   },
 
-  async createBill(workspaceId: string, payload: CreateBillPayload): Promise<BillReminder> {
-    const res = await apiClient.post<{ bill: any }>(`/households/${workspaceId}/bills`, {
-      name: payload.name,
-      amount: payload.amount,
-      dueDate: payload.dueDate,
-      isRecurring: payload.isRecurring ?? false,
-    });
+  async createBill(
+    workspaceId: string,
+    payload: CreateBillPayload
+  ): Promise<BillReminder> {
+    const res = await apiClient.post<{ bill: ApiRecord }>(
+      `/households/${workspaceId}/bills`,
+      {
+        name: payload.name,
+        amount: payload.amount,
+        dueDate: payload.dueDate,
+        isRecurring: payload.isRecurring,
+      }
+    );
 
-    const b = res.bill;
-    return {
-      id: b.id,
-      title: b.name,
-      provider: 'Utility Service',
-      amount: Number(b.amount),
-      dueDate: b.dueDate ? new Date(b.dueDate).toISOString().split('T')[0] : payload.dueDate,
-      frequency: b.isRecurring ? 'Monthly' : 'One-Time',
-      category: 'Electricity',
-      status: 'PENDING',
-      autoRemindDays: 3,
-    };
+    return mapBill(res.bill);
   },
 
-  async updateBill(workspaceId: string, billId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ bill: any }>(`/households/${workspaceId}/bills/${billId}`, payload);
+  async updateBill(
+    workspaceId: string,
+    billId: string,
+    payload: ApiRecord
+  ): Promise<ApiRecord> {
+    const res = await apiClient.patch<{ bill: ApiRecord }>(
+      `/households/${workspaceId}/bills/${billId}`,
+      payload
+    );
+
     return res.bill;
   },
 
-  async deleteBill(workspaceId: string, billId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/bills/${billId}`);
+  async deleteBill(
+    workspaceId: string,
+    billId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/bills/${billId}`
+    );
   },
 
-  async updateBillStatus(workspaceId: string, billId: string, status: string): Promise<void> {
-    await apiClient.patch(`/households/${workspaceId}/bills/${billId}/status`, {
-      status,
-    });
+  async updateBillStatus(
+    workspaceId: string,
+    billId: string,
+    status: string
+  ): Promise<void> {
+    await apiClient.patch(
+      `/households/${workspaceId}/bills/${billId}/status`,
+      { status }
+    );
   },
 
   // ----------------- Budgets -----------------
-  async getBudgets(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ budgets: any[] }>(`/households/${workspaceId}/budgets`);
-    return res.budgets || [];
+
+  async getBudgets(workspaceId: string): Promise<ApiRecord[]> {
+    const res = await apiClient.get<{ budgets: ApiRecord[] }>(
+      `/households/${workspaceId}/budgets`
+    );
+
+    return requireArray<ApiRecord>(res.budgets, 'household budgets');
   },
 
   async createBudget(
     workspaceId: string,
-    payload: { name: string; amount: number; period: string; startDate: string; endDate: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ budget: any }>(`/households/${workspaceId}/budgets`, payload);
+    payload: {
+      name: string;
+      amount: number;
+      period: string;
+      startDate: string;
+      endDate: string;
+    }
+  ): Promise<ApiRecord> {
+    const res = await apiClient.post<{ budget: ApiRecord }>(
+      `/households/${workspaceId}/budgets`,
+      payload
+    );
+
     return res.budget;
   },
 
-  async updateBudget(workspaceId: string, budgetId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ budget: any }>(`/households/${workspaceId}/budgets/${budgetId}`, payload);
+  async updateBudget(
+    workspaceId: string,
+    budgetId: string,
+    payload: ApiRecord
+  ): Promise<ApiRecord> {
+    const res = await apiClient.patch<{ budget: ApiRecord }>(
+      `/households/${workspaceId}/budgets/${budgetId}`,
+      payload
+    );
+
     return res.budget;
   },
 
-  async deleteBudget(workspaceId: string, budgetId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/budgets/${budgetId}`);
+  async deleteBudget(
+    workspaceId: string,
+    budgetId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/budgets/${budgetId}`
+    );
   },
 
-  async getBudgetProgress(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ progress: any[] }>(`/households/${workspaceId}/budgets/progress`);
-    return res.progress || [];
+  async getBudgetProgress(workspaceId: string): Promise<ApiRecord[]> {
+    const res = await apiClient.get<{ progress: ApiRecord[] }>(
+      `/households/${workspaceId}/budgets/progress`
+    );
+
+    return requireArray<ApiRecord>(res.progress, 'onboarding progress');
   },
 
-  async getSpendingReport(workspaceId: string): Promise<any> {
-    const res = await apiClient.get<{ report: any }>(`/households/${workspaceId}/reports/spending`);
-    return res.report;
+  async getSpendingReport(workspaceId: string): Promise<ApiRecord | null> {
+    const res = await apiClient.get<{ report: ApiRecord }>(
+      `/households/${workspaceId}/reports/spending`
+    );
+
+    return res.report ?? null;
   },
 
   // ----------------- Calendar Events -----------------
-  async getCalendarEvents(workspaceId: string, params?: { fromDate?: string; toDate?: string }): Promise<any[]> {
-    const res = await apiClient.get<{ events: any[] }>(`/households/${workspaceId}/calendar-events`, { params });
-    return res.events || [];
+
+  async getCalendarEvents(
+    workspaceId: string,
+    params?: {
+      fromDate?: string;
+      toDate?: string;
+    }
+  ): Promise<ApiRecord[]> {
+    const res = await apiClient.get<{ events: ApiRecord[] }>(
+      `/households/${workspaceId}/calendar-events`,
+      { params }
+    );
+
+    return requireArray<ApiRecord>(res.events, 'calendar events');
   },
 
   async createCalendarEvent(
     workspaceId: string,
-    payload: { title: string; description?: string; startDate: string; endDate: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ event: any }>(`/households/${workspaceId}/calendar-events`, payload);
+    payload: {
+      title: string;
+      startDate: string;
+      endDate: string;
+      description?: string;
+      location?: string;
+    }
+  ): Promise<ApiRecord> {
+    const res = await apiClient.post<{ event: ApiRecord }>(
+      `/households/${workspaceId}/calendar-events`,
+      payload
+    );
+
     return res.event;
   },
 
-  async updateCalendarEvent(workspaceId: string, eventId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ event: any }>(`/households/${workspaceId}/calendar-events/${eventId}`, payload);
+  async updateCalendarEvent(
+    workspaceId: string,
+    eventId: string,
+    payload: ApiRecord
+  ): Promise<ApiRecord> {
+    const res = await apiClient.patch<{ event: ApiRecord }>(
+      `/households/${workspaceId}/calendar-events/${eventId}`,
+      payload
+    );
+
     return res.event;
   },
 
-  async deleteCalendarEvent(workspaceId: string, eventId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/calendar-events/${eventId}`);
+  async deleteCalendarEvent(
+    workspaceId: string,
+    eventId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/calendar-events/${eventId}`
+    );
   },
 
   // ----------------- Reminders -----------------
-  async getReminders(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ reminders: any[] }>(`/households/${workspaceId}/reminders`);
-    return res.reminders || [];
+
+  async getReminders(workspaceId: string): Promise<LivingReminder[]> {
+    const res = await apiClient.get<{ reminders: ApiRecord[] }>(
+      `/households/${workspaceId}/reminders`
+    );
+
+    return requireArray<ApiRecord>(res.reminders, 'reminders').map((reminder) => ({
+      id: reminder.id,
+      title: reminder.title,
+      message: reminder.message,
+      reminderDate: reminder.reminderDate,
+      isCompleted: reminder.isCompleted,
+      category: reminder.category,
+      createdAt: reminder.createdAt,
+      createdBy: reminder.createdBy,
+    }));
   },
 
   async createReminder(
     workspaceId: string,
-    payload: { title: string; message: string; reminderDate: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ reminder: any }>(`/households/${workspaceId}/reminders`, payload);
-    return res.reminder;
+    payload: {
+      title: string;
+      message: string;
+      reminderDate: string;
+      category?: string;
+    }
+  ): Promise<LivingReminder> {
+    const res = await apiClient.post<{ reminder: ApiRecord }>(
+      `/households/${workspaceId}/reminders`,
+      payload
+    );
+
+    return res.reminder as LivingReminder;
   },
 
-  async updateReminder(workspaceId: string, reminderId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ reminder: any }>(`/households/${workspaceId}/reminders/${reminderId}`, payload);
-    return res.reminder;
+  async updateReminder(
+    workspaceId: string,
+    reminderId: string,
+    payload: ApiRecord
+  ): Promise<LivingReminder> {
+    const res = await apiClient.patch<{ reminder: ApiRecord }>(
+      `/households/${workspaceId}/reminders/${reminderId}`,
+      payload
+    );
+
+    return res.reminder as LivingReminder;
   },
 
-  async deleteReminder(workspaceId: string, reminderId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/reminders/${reminderId}`);
+  async deleteReminder(
+    workspaceId: string,
+    reminderId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/reminders/${reminderId}`
+    );
   },
 
   // ----------------- Discussions & Forum -----------------
-  async getDiscussions(workspaceId: string, category?: string): Promise<DiscussionTopic[]> {
-    const res = await apiClient.get<{ discussions: DiscussionTopic[] }>(`/households/${workspaceId}/discussions`, {
-      params: category ? { category } : undefined,
-    });
-    return res.discussions || [];
+
+  async getDiscussions(
+    workspaceId: string,
+    category?: string
+  ): Promise<DiscussionTopic[]> {
+    const res = await apiClient.get<{
+      discussions: DiscussionTopic[];
+    }>(
+      `/households/${workspaceId}/discussions`,
+      {
+        params: category ? { category } : undefined,
+      }
+    );
+
+    return requireArray<DiscussionTopic>(res.discussions, 'discussions');
   },
 
-  async getDiscussion(workspaceId: string, id: string): Promise<DiscussionTopic> {
-    const res = await apiClient.get<{ discussion: DiscussionTopic }>(`/households/${workspaceId}/discussions/${id}`);
+  async getDiscussion(
+    workspaceId: string,
+    id: string
+  ): Promise<DiscussionTopic> {
+    const res = await apiClient.get<{
+      discussion: DiscussionTopic;
+    }>(`/households/${workspaceId}/discussions/${id}`);
+
     return res.discussion;
   },
 
   async createDiscussion(
     workspaceId: string,
-    payload: { title: string; content: string; category?: string; isPinned?: boolean }
+    payload: {
+      title: string;
+      content: string;
+      category?: string;
+      isPinned?: boolean;
+    }
   ): Promise<DiscussionTopic> {
-    const res = await apiClient.post<{ discussion: DiscussionTopic }>(`/households/${workspaceId}/discussions`, payload);
+    const res = await apiClient.post<{
+      discussion: DiscussionTopic;
+    }>(
+      `/households/${workspaceId}/discussions`,
+      payload
+    );
+
     return res.discussion;
   },
 
   async updateDiscussion(
     workspaceId: string,
     id: string,
-    payload: { title?: string; content?: string; category?: string; isPinned?: boolean }
+    payload: {
+      title?: string;
+      content?: string;
+      category?: string;
+      isPinned?: boolean;
+    }
   ): Promise<DiscussionTopic> {
-    const res = await apiClient.patch<{ discussion: DiscussionTopic }>(`/households/${workspaceId}/discussions/${id}`, payload);
+    const res = await apiClient.patch<{
+      discussion: DiscussionTopic;
+    }>(
+      `/households/${workspaceId}/discussions/${id}`,
+      payload
+    );
+
     return res.discussion;
   },
 
-  async deleteDiscussion(workspaceId: string, id: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/discussions/${id}`);
+  async deleteDiscussion(
+    workspaceId: string,
+    id: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/discussions/${id}`
+    );
   },
 
   async addDiscussionComment(
     workspaceId: string,
     discussionId: string,
-    payload: { content: string; parentId?: string }
+    payload: {
+      content: string;
+      parentId?: string;
+    }
   ): Promise<DiscussionComment> {
-    const res = await apiClient.post<{ comment: DiscussionComment }>(
+    const res = await apiClient.post<{
+      comment: DiscussionComment;
+    }>(
       `/households/${workspaceId}/discussions/${discussionId}/comments`,
       payload
     );
+
     return res.comment;
   },
 
@@ -474,30 +891,51 @@ export const livingService = {
     discussionId: string,
     commentId: string
   ): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/discussions/${discussionId}/comments/${commentId}`);
+    await apiClient.delete(
+      `/households/${workspaceId}/discussions/${discussionId}/comments/${commentId}`
+    );
   },
 
   // ----------------- Chat & Messaging -----------------
-  async getConversations(workspaceId: string): Promise<ChatConversation[]> {
-    const res = await apiClient.get<{ conversations: ChatConversation[] }>(`/households/${workspaceId}/chat/conversations`);
-    return res.conversations || [];
+
+  async getConversations(
+    workspaceId: string
+  ): Promise<ChatConversation[]> {
+    const res = await apiClient.get<{
+      conversations: ChatConversation[];
+    }>(`/households/${workspaceId}/chat/conversations`);
+
+    return requireArray<ChatConversation>(res.conversations, 'conversations');
   },
 
-  async getConversation(workspaceId: string, conversationId: string): Promise<ChatConversation> {
-    const res = await apiClient.get<{ conversation: ChatConversation }>(
+  async getConversation(
+    workspaceId: string,
+    conversationId: string
+  ): Promise<ChatConversation> {
+    const res = await apiClient.get<{
+      conversation: ChatConversation;
+    }>(
       `/households/${workspaceId}/chat/conversations/${conversationId}`
     );
+
     return res.conversation;
   },
 
   async createConversation(
     workspaceId: string,
-    payload: { title?: string; type?: string; participantUserIds?: string[] }
+    payload: {
+      title?: string;
+      type?: string;
+      participantUserIds?: string[];
+    }
   ): Promise<ChatConversation> {
-    const res = await apiClient.post<{ conversation: ChatConversation }>(
+    const res = await apiClient.post<{
+      conversation: ChatConversation;
+    }>(
       `/households/${workspaceId}/chat/conversations`,
       payload
     );
+
     return res.conversation;
   },
 
@@ -506,113 +944,98 @@ export const livingService = {
     conversationId: string,
     content: string
   ): Promise<ChatMessage> {
-    const res = await apiClient.post<{ message: ChatMessage }>(
+    const res = await apiClient.post<{
+      message: ChatMessage;
+    }>(
       `/households/${workspaceId}/chat/conversations/${conversationId}/messages`,
       { content }
     );
+
     return res.message;
   },
 
-  async markConversationRead(workspaceId: string, conversationId: string): Promise<void> {
-    await apiClient.patch(`/households/${workspaceId}/chat/conversations/${conversationId}/read`);
+  async markConversationRead(
+    workspaceId: string,
+    conversationId: string
+  ): Promise<void> {
+    await apiClient.patch(
+      `/households/${workspaceId}/chat/conversations/${conversationId}/read`
+    );
   },
 
   // ----------------- House Rules -----------------
-  async getRules(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ rules: any[] }>(`/households/${workspaceId}/rules`);
-    return (res.rules || []).map((r) => ({
-      id: r.id,
-      title: r.title,
-      description: r.description,
-      category: r.category,
-      updatedDate: r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '2026-11-01',
-      agreedByCount: r.agreedByCount || 0,
-      totalMembers: r.totalMembers || 4,
-      isActive: r.isActive,
-      hasUserAgreed: r.hasUserAgreed || false,
-      author: r.author,
-    }));
+
+  async getRules(workspaceId: string): Promise<LivingRule[]> {
+    const res = await apiClient.get<{ rules: ApiRecord[] }>(
+      `/households/${workspaceId}/rules`
+    );
+
+    return requireArray<ApiRecord>(res.rules, 'household rules').map(mapRule);
   },
 
   async createRule(
     workspaceId: string,
-    payload: { title: string; description: string; category: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ rule: any }>(`/households/${workspaceId}/rules`, payload);
-    const r = res.rule;
-    return {
-      id: r.id,
-      title: r.title,
-      description: r.description,
-      category: r.category,
-      updatedDate: r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '2026-11-01',
-      agreedByCount: r.agreedByCount || 0,
-      totalMembers: r.totalMembers || 4,
-      isActive: r.isActive,
-      hasUserAgreed: r.hasUserAgreed || false,
-      author: r.author,
-    };
+    payload: {
+      title: string;
+      description: string;
+      category: string;
+    }
+  ): Promise<LivingRule> {
+    const res = await apiClient.post<{ rule: ApiRecord }>(
+      `/households/${workspaceId}/rules`,
+      payload
+    );
+
+    return mapRule(res.rule);
   },
 
   async updateRule(
     workspaceId: string,
     ruleId: string,
-    payload: { title?: string; description?: string; category?: string; isActive?: boolean }
-  ): Promise<any> {
-    const res = await apiClient.patch<{ rule: any }>(`/households/${workspaceId}/rules/${ruleId}`, payload);
-    const r = res.rule;
-    return {
-      id: r.id,
-      title: r.title,
-      description: r.description,
-      category: r.category,
-      updatedDate: r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '2026-11-01',
-      agreedByCount: r.agreedByCount || 0,
-      totalMembers: r.totalMembers || 4,
-      isActive: r.isActive,
-      hasUserAgreed: r.hasUserAgreed || false,
-      author: r.author,
-    };
+    payload: {
+      title?: string;
+      description?: string;
+      category?: string;
+      isActive?: boolean;
+    }
+  ): Promise<LivingRule> {
+    const res = await apiClient.patch<{ rule: ApiRecord }>(
+      `/households/${workspaceId}/rules/${ruleId}`,
+      payload
+    );
+
+    return mapRule(res.rule);
   },
 
-  async deleteRule(workspaceId: string, ruleId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/rules/${ruleId}`);
+  async deleteRule(
+    workspaceId: string,
+    ruleId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/rules/${ruleId}`
+    );
   },
 
-  async acknowledgeRule(workspaceId: string, ruleId: string): Promise<any> {
-    const res = await apiClient.post<{ rule: any }>(`/households/${workspaceId}/rules/${ruleId}/acknowledge`, {});
-    const r = res.rule;
-    return {
-      id: r.id,
-      title: r.title,
-      description: r.description,
-      category: r.category,
-      updatedDate: r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '2026-11-01',
-      agreedByCount: r.agreedByCount || 0,
-      totalMembers: r.totalMembers || 4,
-      isActive: r.isActive,
-      hasUserAgreed: r.hasUserAgreed || false,
-      author: r.author,
-    };
+  async acknowledgeRule(
+    workspaceId: string,
+    ruleId: string
+  ): Promise<LivingRule> {
+    const res = await apiClient.post<{ rule: ApiRecord }>(
+      `/households/${workspaceId}/rules/${ruleId}/acknowledge`,
+      {}
+    );
+
+    return mapRule(res.rule);
   },
 
   // ----------------- Onboarding Checklist -----------------
-  async getOnboardingItems(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ items: any[] }>(`/households/${workspaceId}/onboarding`);
-    return (res.items || []).map((item) => ({
-      id: item.id,
-      roommateName: item.roommateName,
-      email: item.email,
-      roomOrUnit: item.roomOrUnit,
-      moveInDate: item.moveInDate ? new Date(item.moveInDate).toISOString().split('T')[0] : '',
-      assignedKeys: item.assignedKeys || '',
-      welcomeGuideAcknowledged: item.welcomeGuideAcknowledged ?? true,
-      checklistStatus: item.checklistStatus,
-      notes: item.notes || '',
-      completedAt: item.completedAt,
-      completedBy: item.completedBy,
-      assignedTo: item.assignedTo,
-    }));
+
+  async getOnboardingItems(workspaceId: string): Promise<RoommateOnboardingItem[]> {
+    const res = await apiClient.get<{ items: ApiRecord[] }>(
+      `/households/${workspaceId}/onboarding`
+    );
+
+    return requireArray<ApiRecord>(res.items, 'onboarding items').map(mapOnboardingItem);
   },
 
   async createOnboardingItem(
@@ -625,83 +1048,57 @@ export const livingService = {
       assignedKeys?: string;
       notes?: string;
     }
-  ): Promise<any> {
-    const res = await apiClient.post<{ item: any }>(`/households/${workspaceId}/onboarding`, payload);
-    const item = res.item;
-    return {
-      id: item.id,
-      roommateName: item.roommateName,
-      email: item.email,
-      roomOrUnit: item.roomOrUnit,
-      moveInDate: item.moveInDate ? new Date(item.moveInDate).toISOString().split('T')[0] : '',
-      assignedKeys: item.assignedKeys || '',
-      welcomeGuideAcknowledged: item.welcomeGuideAcknowledged ?? true,
-      checklistStatus: item.checklistStatus,
-      notes: item.notes || '',
-      completedAt: item.completedAt,
-      completedBy: item.completedBy,
-      assignedTo: item.assignedTo,
-    };
+  ): Promise<RoommateOnboardingItem> {
+    const res = await apiClient.post<{ item: ApiRecord }>(
+      `/households/${workspaceId}/onboarding`,
+      payload
+    );
+
+    return mapOnboardingItem(res.item);
   },
 
   async updateOnboardingItem(
     workspaceId: string,
     itemId: string,
-    payload: any
-  ): Promise<any> {
-    const res = await apiClient.patch<{ item: any }>(`/households/${workspaceId}/onboarding/${itemId}`, payload);
-    const item = res.item;
-    return {
-      id: item.id,
-      roommateName: item.roommateName,
-      email: item.email,
-      roomOrUnit: item.roomOrUnit,
-      moveInDate: item.moveInDate ? new Date(item.moveInDate).toISOString().split('T')[0] : '',
-      assignedKeys: item.assignedKeys || '',
-      welcomeGuideAcknowledged: item.welcomeGuideAcknowledged ?? true,
-      checklistStatus: item.checklistStatus,
-      notes: item.notes || '',
-      completedAt: item.completedAt,
-      completedBy: item.completedBy,
-      assignedTo: item.assignedTo,
-    };
+    payload: ApiRecord
+  ): Promise<RoommateOnboardingItem> {
+    const res = await apiClient.patch<{ item: ApiRecord }>(
+      `/households/${workspaceId}/onboarding/${itemId}`,
+      payload
+    );
+
+    return mapOnboardingItem(res.item);
   },
 
-  async toggleOnboardingItem(workspaceId: string, itemId: string): Promise<any> {
-    const res = await apiClient.patch<{ item: any }>(`/households/${workspaceId}/onboarding/${itemId}/toggle`, {});
-    const item = res.item;
-    return {
-      id: item.id,
-      roommateName: item.roommateName,
-      email: item.email,
-      roomOrUnit: item.roomOrUnit,
-      moveInDate: item.moveInDate ? new Date(item.moveInDate).toISOString().split('T')[0] : '',
-      assignedKeys: item.assignedKeys || '',
-      welcomeGuideAcknowledged: item.welcomeGuideAcknowledged ?? true,
-      checklistStatus: item.checklistStatus,
-      notes: item.notes || '',
-      completedAt: item.completedAt,
-      completedBy: item.completedBy,
-      assignedTo: item.assignedTo,
-    };
+  async toggleOnboardingItem(
+    workspaceId: string,
+    itemId: string
+  ): Promise<RoommateOnboardingItem> {
+    const res = await apiClient.patch<{ item: ApiRecord }>(
+      `/households/${workspaceId}/onboarding/${itemId}/toggle`,
+      {}
+    );
+
+    return mapOnboardingItem(res.item);
   },
 
-  async deleteOnboardingItem(workspaceId: string, itemId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/onboarding/${itemId}`);
+  async deleteOnboardingItem(
+    workspaceId: string,
+    itemId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/onboarding/${itemId}`
+    );
   },
 
   // ----------------- Guest Registry -----------------
-  async getGuests(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ guests: any[] }>(`/households/${workspaceId}/guests`);
-    return (res.guests || []).map((g) => ({
-      id: g.id,
-      guestName: g.guestName,
-      arrivalDate: g.arrivalDate,
-      departureDate: g.departureDate,
-      notes: g.notes || '',
-      status: g.status,
-      host: g.host,
-    }));
+
+  async getGuests(workspaceId: string): Promise<GuestEntry[]> {
+    const res = await apiClient.get<{ guests: ApiRecord[] }>(
+      `/households/${workspaceId}/guests`
+    );
+
+    return requireArray<ApiRecord>(res.guests, 'household guests').map(mapGuest);
   },
 
   async createGuest(
@@ -713,40 +1110,45 @@ export const livingService = {
       notes?: string;
       status?: string;
     }
-  ): Promise<any> {
-    const res = await apiClient.post<{ guest: any }>(`/households/${workspaceId}/guests`, payload);
-    return res.guest;
+  ): Promise<GuestEntry> {
+    const res = await apiClient.post<{ guest: ApiRecord }>(
+      `/households/${workspaceId}/guests`,
+      payload
+    );
+
+    return mapGuest(res.guest);
   },
 
   async updateGuest(
     workspaceId: string,
     guestId: string,
-    payload: any
-  ): Promise<any> {
-    const res = await apiClient.patch<{ guest: any }>(`/households/${workspaceId}/guests/${guestId}`, payload);
-    return res.guest;
+    payload: ApiRecord
+  ): Promise<GuestEntry> {
+    const res = await apiClient.patch<{ guest: ApiRecord }>(
+      `/households/${workspaceId}/guests/${guestId}`,
+      payload
+    );
+
+    return mapGuest(res.guest);
   },
 
-  async deleteGuest(workspaceId: string, guestId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/guests/${guestId}`);
+  async deleteGuest(
+    workspaceId: string,
+    guestId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/guests/${guestId}`
+    );
   },
 
   // ----------------- Facilities & Reservations -----------------
-  async getFacilities(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ facilities: any[] }>(`/households/${workspaceId}/facilities`);
-    return (res.facilities || []).map((f) => ({
-      id: f.id,
-      name: f.name,
-      location: f.location,
-      hours: f.hours || '08:00 – 22:00',
-      equipment: f.equipment || 'Standard appliances',
-      guidelines: f.guidelines || 'Clean up after use',
-      status: f.status || 'AVAILABLE',
-      description: f.description,
-      inspections: f.inspections || [],
-      issues: f.issues || [],
-      reservations: f.reservations || [],
-    }));
+
+  async getFacilities(workspaceId: string): Promise<SharedFacility[]> {
+    const res = await apiClient.get<{ facilities: ApiRecord[] }>(
+      `/households/${workspaceId}/facilities`
+    );
+
+    return requireArray<ApiRecord>(res.facilities, 'shared facilities').map(mapFacility);
   },
 
   async createFacility(
@@ -759,73 +1161,115 @@ export const livingService = {
       guidelines?: string;
       description?: string;
     }
-  ): Promise<any> {
-    const res = await apiClient.post<{ facility: any }>(`/households/${workspaceId}/facilities`, payload);
-    return res.facility;
+  ): Promise<SharedFacility> {
+    const res = await apiClient.post<{ facility: ApiRecord }>(
+      `/households/${workspaceId}/facilities`,
+      payload
+    );
+
+    return mapFacility(res.facility);
   },
 
-  async updateFacility(workspaceId: string, facilityId: string, payload: any): Promise<any> {
-    const res = await apiClient.patch<{ facility: any }>(`/households/${workspaceId}/facilities/${facilityId}`, payload);
-    return res.facility;
+  async updateFacility(
+    workspaceId: string,
+    facilityId: string,
+    payload: ApiRecord
+  ): Promise<SharedFacility> {
+    const res = await apiClient.patch<{ facility: ApiRecord }>(
+      `/households/${workspaceId}/facilities/${facilityId}`,
+      payload
+    );
+
+    return mapFacility(res.facility);
   },
 
-  async deleteFacility(workspaceId: string, facilityId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/facilities/${facilityId}`);
+  async deleteFacility(
+    workspaceId: string,
+    facilityId: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/facilities/${facilityId}`
+    );
   },
 
   async recordInspection(
     workspaceId: string,
     facilityId: string,
-    payload: { status: string; notes?: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ inspection: any }>(
+    payload: {
+      status: string;
+      notes?: string;
+    }
+  ): Promise<ApiRecord> {
+    const res = await apiClient.post<{ inspection: ApiRecord }>(
       `/households/${workspaceId}/facilities/${facilityId}/inspections`,
       payload
     );
+
     return res.inspection;
   },
 
   async reportFacilityIssue(
     workspaceId: string,
     facilityId: string,
-    payload: { title: string; description: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ issue: any }>(
+    payload: {
+      title: string;
+      description: string;
+    }
+  ): Promise<ApiRecord> {
+    const res = await apiClient.post<{ issue: ApiRecord }>(
       `/households/${workspaceId}/facilities/${facilityId}/issues`,
       payload
     );
+
     return res.issue;
   },
 
-  async getReservations(workspaceId: string, facilityId?: string): Promise<any[]> {
-    const query = facilityId ? `?facilityId=${facilityId}` : '';
-    const res = await apiClient.get<{ reservations: any[] }>(`/households/${workspaceId}/facilities/reservations${query}`);
-    return res.reservations || [];
+  async getReservations(
+    workspaceId: string,
+    facilityId?: string
+  ): Promise<FacilityReservation[]> {
+    const res = await apiClient.get<{
+      reservations: ApiRecord[];
+    }>(
+      `/households/${workspaceId}/facilities/reservations`,
+      {
+        params: facilityId ? { facilityId } : undefined,
+      }
+    );
+
+    return requireArray<ApiRecord>(res.reservations, 'facility reservations').map(mapReservation);
   },
 
   async createReservation(
     workspaceId: string,
     facilityId: string,
-    payload: { title: string; startTime: string; endTime: string; notes?: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ reservation: any }>(
+    payload: {
+      title: string;
+      startTime: string;
+      endTime: string;
+      notes?: string;
+    }
+  ): Promise<FacilityReservation> {
+    const res = await apiClient.post<{ reservation: ApiRecord }>(
       `/households/${workspaceId}/facilities/${facilityId}/reservations`,
       payload
     );
-    return res.reservation;
+
+    return mapReservation(res.reservation);
   },
 
   async updateReservation(
     workspaceId: string,
     facilityId: string,
     reservationId: string,
-    payload: any
-  ): Promise<any> {
-    const res = await apiClient.patch<{ reservation: any }>(
+    payload: ApiRecord
+  ): Promise<FacilityReservation> {
+    const res = await apiClient.patch<{ reservation: ApiRecord }>(
       `/households/${workspaceId}/facilities/${facilityId}/reservations/${reservationId}`,
       payload
     );
-    return res.reservation;
+
+    return mapReservation(res.reservation);
   },
 
   async deleteReservation(
@@ -833,24 +1277,21 @@ export const livingService = {
     facilityId: string,
     reservationId: string
   ): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/facilities/${facilityId}/reservations/${reservationId}`);
+    await apiClient.delete(
+      `/households/${workspaceId}/facilities/${facilityId}/reservations/${reservationId}`
+    );
   },
 
   // ----------------- Household Maintenance -----------------
-  async getMaintenanceRequests(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ requests: any[] }>(`/households/${workspaceId}/maintenance`);
-    return (res.requests || []).map((r) => ({
-      id: r.id,
-      title: r.title,
-      category: r.category,
-      urgency: r.urgency,
-      requestedByName: r.requestedBy?.fullName || 'Roommate',
-      room: r.room,
-      status: r.status,
-      dateSubmitted: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '2026-11-01',
-      description: r.description,
-      resolvedAt: r.resolvedAt,
-    }));
+
+  async getMaintenanceRequests(
+    workspaceId: string
+  ): Promise<LivingMaintenanceRequest[]> {
+    const res = await apiClient.get<{ requests: ApiRecord[] }>(
+      `/households/${workspaceId}/maintenance`
+    );
+
+    return requireArray<ApiRecord>(res.requests, 'household maintenance requests').map(mapMaintenanceRequest);
   },
 
   async createMaintenanceRequest(
@@ -862,104 +1303,34 @@ export const livingService = {
       room: string;
       description: string;
     }
-  ): Promise<any> {
-    const res = await apiClient.post<{ request: any }>(`/households/${workspaceId}/maintenance`, payload);
-    const r = res.request;
-    return {
-      id: r.id,
-      title: r.title,
-      category: r.category,
-      urgency: r.urgency,
-      requestedByName: r.requestedBy?.fullName || 'Roommate',
-      room: r.room,
-      status: r.status,
-      dateSubmitted: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-      description: r.description,
-      resolvedAt: r.resolvedAt,
-    };
+  ): Promise<LivingMaintenanceRequest> {
+    const res = await apiClient.post<{ request: ApiRecord }>(
+      `/households/${workspaceId}/maintenance`,
+      payload
+    );
+
+    return mapMaintenanceRequest(res.request);
   },
 
   async updateMaintenanceRequest(
     workspaceId: string,
     id: string,
-    payload: any
-  ): Promise<any> {
-    const res = await apiClient.patch<{ request: any }>(`/households/${workspaceId}/maintenance/${id}`, payload);
-    const r = res.request;
-    return {
-      id: r.id,
-      title: r.title,
-      category: r.category,
-      urgency: r.urgency,
-      requestedByName: r.requestedBy?.fullName || 'Roommate',
-      room: r.room,
-      status: r.status,
-      dateSubmitted: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '',
-      description: r.description,
-      resolvedAt: r.resolvedAt,
-    };
+    payload: ApiRecord
+  ): Promise<LivingMaintenanceRequest> {
+    const res = await apiClient.patch<{ request: ApiRecord }>(
+      `/households/${workspaceId}/maintenance/${id}`,
+      payload
+    );
+
+    return mapMaintenanceRequest(res.request);
   },
 
-  async deleteMaintenanceRequest(workspaceId: string, id: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/maintenance/${id}`);
-  },
-
-  // ----------------- Shared Calendar & Events -----------------
-  async getCalendarEvents(
+  async deleteMaintenanceRequest(
     workspaceId: string,
-    params?: { fromDate?: string; toDate?: string }
-  ): Promise<any[]> {
-    const q = new URLSearchParams(params as any).toString();
-    const url = `/households/${workspaceId}/calendar-events${q ? `?${q}` : ''}`;
-    const res = await apiClient.get<{ events: any[] }>(url);
-    return res.events || [];
-  },
-
-  async createCalendarEvent(
-    workspaceId: string,
-    payload: { title: string; startDate: string; endDate: string; description?: string; location?: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ event: any }>(`/households/${workspaceId}/calendar-events`, payload);
-    return res.event;
-  },
-
-  async updateCalendarEvent(
-    workspaceId: string,
-    eventId: string,
-    payload: any
-  ): Promise<any> {
-    const res = await apiClient.patch<{ event: any }>(`/households/${workspaceId}/calendar-events/${eventId}`, payload);
-    return res.event;
-  },
-
-  async deleteCalendarEvent(workspaceId: string, eventId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/calendar-events/${eventId}`);
-  },
-
-  // ----------------- Reminders -----------------
-  async getReminders(workspaceId: string): Promise<any[]> {
-    const res = await apiClient.get<{ reminders: any[] }>(`/households/${workspaceId}/reminders`);
-    return res.reminders || [];
-  },
-
-  async createReminder(
-    workspaceId: string,
-    payload: { title: string; message: string; reminderDate: string; category?: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ reminder: any }>(`/households/${workspaceId}/reminders`, payload);
-    return res.reminder;
-  },
-
-  async updateReminder(
-    workspaceId: string,
-    reminderId: string,
-    payload: any
-  ): Promise<any> {
-    const res = await apiClient.patch<{ reminder: any }>(`/households/${workspaceId}/reminders/${reminderId}`, payload);
-    return res.reminder;
-  },
-
-  async deleteReminder(workspaceId: string, reminderId: string): Promise<void> {
-    await apiClient.delete(`/households/${workspaceId}/reminders/${reminderId}`);
+    id: string
+  ): Promise<void> {
+    await apiClient.delete(
+      `/households/${workspaceId}/maintenance/${id}`
+    );
   },
 };

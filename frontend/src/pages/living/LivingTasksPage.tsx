@@ -6,9 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Sparkles,
-  Award,
   Calendar,
-  RotateCw,
   Trash2,
   Edit2,
   ListTodo,
@@ -18,34 +16,30 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
-import { Tabs } from '../../components/ui/Tabs';
 import { useData } from '../../contexts/DataContext';
 import { ChoreTask } from '../../types';
 
 export const LivingTasksPage: React.FC = () => {
   const { tasks, addTask, updateTask, updateTaskStatus, deleteTask, members, activeWorkspace } = useData();
-  const [selectedArea, setSelectedArea] = useState<string>('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ChoreTask | null>(null);
 
   // Form states
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [area, setArea] = useState<ChoreTask['area']>('Kitchen');
-  const [frequency, setFrequency] = useState<ChoreTask['frequency']>('Weekly');
-  const [assignedToId, setAssignedToId] = useState(members[0]?.id || 'mem_1');
-  const [dueDate, setDueDate] = useState('2026-11-25');
-  const [points, setPoints] = useState('15');
+  const [assignedToId, setAssignedToId] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [priority, setPriority] = useState('MEDIUM');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const openCreateModal = () => {
     setEditingTask(null);
     setTitle('');
     setDescription('');
-    setArea('Kitchen');
-    setFrequency('Weekly');
-    setAssignedToId(members[0]?.id || 'mem_1');
-    setDueDate('2026-11-25');
-    setPoints('15');
+    setAssignedToId('');
+    setDueDate('');
+    setPriority('MEDIUM');
+    setFormError(null);
     setIsModalOpen(true);
   };
 
@@ -53,51 +47,52 @@ export const LivingTasksPage: React.FC = () => {
     setEditingTask(task);
     setTitle(task.title);
     setDescription(task.description || '');
-    setArea(task.area);
-    setFrequency(task.frequency);
-    setAssignedToId(task.assignedToId);
-    setDueDate(task.dueDate);
-    setPoints(String(task.points || 15));
+    setAssignedToId(task.assignedToId ?? '');
+    setDueDate(task.dueDate ?? '');
+    setPriority(task.priority ?? 'MEDIUM');
+    setFormError(null);
     setIsModalOpen(true);
   };
 
-  const filteredTasks = tasks.filter((t) => {
-    return selectedArea === 'ALL' || t.area === selectedArea;
-  });
+  const filteredTasks = tasks;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    const assignee = members.find((m) => m.id === assignedToId) || members[0];
-
-    if (editingTask) {
-      await updateTask?.(editingTask.id, {
-        title: title.trim(),
-        description: description.trim(),
-        area,
-        frequency,
-        assignedToId: assignee.id,
-        assignedToName: assignee.name,
-        assignedAvatar: assignee.avatarUrl,
-        dueDate,
-        points: parseInt(points, 10) || 10,
-      });
-    } else {
-      addTask({
-        title: title.trim(),
-        description: description.trim(),
-        area,
-        frequency,
-        assignedToId: assignee.id,
-        assignedToName: assignee.name,
-        assignedAvatar: assignee.avatarUrl,
-        dueDate,
-        status: 'TODO',
-        points: parseInt(points, 10) || 10,
-      });
+    if (!title.trim()) {
+      setFormError('Enter a task title.');
+      return;
+    }
+    setFormError(null);
+    const assignee = assignedToId ? members.find((m) => m.userId === assignedToId) : undefined;
+    if (assignedToId && !assignee) {
+      setFormError('Select an active workspace member.');
+      return;
     }
 
-    setIsModalOpen(false);
+    try {
+      if (editingTask) {
+        await updateTask?.(editingTask.id, {
+        title: title.trim(),
+        description: description.trim(),
+        priority,
+        ...(assignee ? { assignedToId: assignee.userId } : {}),
+        ...(dueDate ? { dueDate } : {}),
+        });
+      } else {
+        await addTask({
+        title: title.trim(),
+        description: description.trim(),
+        priority,
+        ...(assignee ? { assignedToId: assignee.userId } : {}),
+        ...(dueDate ? { dueDate } : {}),
+        status: 'TODO',
+        });
+      }
+
+      setIsModalOpen(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Task could not be saved.');
+    }
   };
 
   return (
@@ -105,10 +100,10 @@ export const LivingTasksPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#202B25] dark:text-[#F1F4F0]">
-            Tasks, Chores & Rotation Rules
+            Household Tasks
           </h1>
           <p className="text-sm text-[#78847C] dark:text-[#B1BDB4] mt-0.5">
-            Household chore rotations, fair assignment rules, and reward points in {activeWorkspace.name}
+            Tasks, priorities, and assignments in {activeWorkspace.name}
           </p>
         </div>
         <Button
@@ -120,23 +115,9 @@ export const LivingTasksPage: React.FC = () => {
         </Button>
       </div>
 
-      {/* Area Filter Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs
-          activeTab={selectedArea}
-          onChange={setSelectedArea}
-          tabs={[
-            { id: 'ALL', label: 'All House Areas', count: tasks.length },
-            { id: 'Kitchen', label: 'Kitchen' },
-            { id: 'Bathroom', label: 'Bathroom' },
-            { id: 'Trash & Recycling', label: 'Trash / Bins' },
-            { id: 'Living Room', label: 'Living Room' },
-          ]}
-        />
-      </div>
-
       {/* Task Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {filteredTasks.length === 0 && <Card className="md:col-span-2 text-center py-10 text-sm text-[#78847C] dark:text-[#B1BDB4]">No tasks have been created for this workspace.</Card>}
         {filteredTasks.map((task) => {
           const isDone = task.status === 'COMPLETED';
           return (
@@ -151,17 +132,7 @@ export const LivingTasksPage: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-2">
-                    <Badge variant="primary" size="sm">
-                      {task.area}
-                    </Badge>
-                    <span className="text-xs text-[#78847C] dark:text-[#B1BDB4] flex items-center gap-1">
-                      <RotateCw className="w-3 h-3 text-[#234B3A] dark:text-[#8FAF9A]" />
-                      {task.frequency}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#D9A66F]">
-                    <Award className="w-4 h-4" />
-                    <span>+{task.points} pts</span>
+                    <Badge variant="primary" size="sm">{task.priority ?? 'Priority unavailable'}</Badge>
                   </div>
                 </div>
 
@@ -185,11 +156,7 @@ export const LivingTasksPage: React.FC = () => {
 
               <div className="pt-4 mt-4 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <img
-                    src={task.assignedAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}
-                    alt={task.assignedToName}
-                    className="w-7 h-7 rounded-full object-cover border"
-                  />
+                  {task.assignedAvatar ? <img src={task.assignedAvatar} alt={task.assignedToName} className="w-7 h-7 rounded-full object-cover border" /> : <div aria-label="Profile image unavailable" className="w-7 h-7 rounded-full border bg-[#F3F5F2] dark:bg-[#1D2A23]" />}
                   <div>
                     <p className="text-xs font-semibold text-[#202B25] dark:text-[#F1F4F0] leading-none">
                       {task.assignedToName}
@@ -237,7 +204,7 @@ export const LivingTasksPage: React.FC = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={editingTask ? 'Edit Household Chore' : 'Assign New Household Chore'}
-        description="Schedule a task with automated rotation rules, deadlines, and points"
+        description="Create a task using fields supported by the workspace API"
       >
         <form onSubmit={handleSave} className="space-y-4">
           <Input
@@ -248,30 +215,12 @@ export const LivingTasksPage: React.FC = () => {
             required
           />
 
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Area / Zone"
-              value={area}
-              onChange={(e) => setArea(e.target.value as any)}
-            >
-              <option value="Kitchen">Kitchen</option>
-              <option value="Bathroom">Bathroom</option>
-              <option value="Living Room">Living Room</option>
-              <option value="Trash & Recycling">Trash & Recycling</option>
-              <option value="Yard / Balcony">Yard / Balcony</option>
-            </Select>
-
-            <Select
-              label="Rotation Frequency"
-              value={frequency}
-              onChange={(e) => setFrequency(e.target.value as any)}
-            >
-              <option value="Daily">Daily</option>
-              <option value="Weekly">Weekly</option>
-              <option value="Bi-weekly">Bi-weekly</option>
-              <option value="Monthly">Monthly</option>
-            </Select>
-          </div>
+          <Select label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
+            <option value="LOW">Low</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="HIGH">High</option>
+            <option value="URGENT">Urgent</option>
+          </Select>
 
           <div className="grid grid-cols-2 gap-3">
             <Select
@@ -280,8 +229,8 @@ export const LivingTasksPage: React.FC = () => {
               onChange={(e) => setAssignedToId(e.target.value)}
             >
               {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.unitOrRoom || 'Roommate'})
+                <option key={m.id} value={m.userId}>
+                  {m.name ?? m.email}
                 </option>
               ))}
             </Select>
@@ -291,16 +240,9 @@ export const LivingTasksPage: React.FC = () => {
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              required
             />
           </div>
-
-          <Input
-            label="Chore Score Points Reward"
-            type="number"
-            value={points}
-            onChange={(e) => setPoints(e.target.value)}
-          />
+          {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}
 
           <div>
             <label className="block text-xs font-semibold text-[#78847C] dark:text-[#B1BDB4] uppercase tracking-wider mb-1.5">

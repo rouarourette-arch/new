@@ -93,7 +93,7 @@ export const LivingCalendarPage: React.FC = () => {
         date: e.date || '2026-11-20',
         time: e.time || '10:00',
         type: 'EVENT',
-        location: e.location || 'Household',
+        location: e.location || 'Location not provided',
         description: e.description,
         organizer: e.organizer || 'Roommate',
         isDbEvent: true,
@@ -107,9 +107,9 @@ export const LivingCalendarPage: React.FC = () => {
           date: t.dueDate,
           time: 'All Day',
           type: 'TASK',
-          location: t.area || 'Living Area',
-          description: t.description || 'Assigned household task',
-          organizer: t.assignedToName || 'Roommate',
+          location: t.area || 'Location not provided',
+          description: t.description || 'Description not provided',
+          organizer: t.assignedToName || 'Assignee not provided',
           isDbEvent: false,
         })),
       ...bills
@@ -135,9 +135,9 @@ export const LivingCalendarPage: React.FC = () => {
           date: r.startTime ? r.startTime.slice(0, 10) : '2026-11-20',
           time: r.startTime ? r.startTime.slice(11, 16) : '18:00',
           type: 'RESERVATION',
-          location: r.facility?.name || 'Shared Facility',
-          description: r.notes || 'Reserved space',
-          organizer: r.reserver?.fullName || 'Roommate',
+          location: r.facility?.name || 'Facility not provided',
+          description: r.notes || 'Reservation details not provided',
+          organizer: r.reserver?.fullName || 'Name not provided',
           isDbEvent: false,
         })),
     ];
@@ -164,7 +164,7 @@ export const LivingCalendarPage: React.FC = () => {
     if (!item.isDbEvent) return;
     setEditingEvent(item);
     setTitle(item.title);
-    setLocation(item.location || 'Household');
+    setLocation(item.location || '');
     setStartDate(`${item.date}T${item.time}`);
     setEndDate(`${item.date}T12:00`);
     setDescription(item.description || '');

@@ -57,6 +57,7 @@ describe('Nestora Buildings (e2e)', () => {
         fullName: 'Syndic Manager',
         email: `syndic_${Date.now()}@example.com`,
         password: 'Password123!',
+        onboardingJourney: 'OWNER',
       })
       .expect(201);
     ownerToken = res1.body.accessToken;
@@ -566,6 +567,16 @@ describe('Nestora Buildings (e2e)', () => {
 
       interventionId = res.body.intervention.id;
       expect(res.body.intervention.status).toBe('SCHEDULED');
+    });
+
+    it('GET /api/buildings/:workspaceId/interventions - allows OWNER and RESIDENT readers', async () => {
+      for (const token of [ownerToken, residentToken]) {
+        const res = await request(app.getHttpServer())
+          .get(`/api/buildings/${buildingId}/interventions`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(res.body.interventions.some((item: { id: string }) => item.id === interventionId)).toBe(true);
+      }
     });
 
     it('PATCH /api/buildings/:workspaceId/interventions/:id - completes intervention', async () => {

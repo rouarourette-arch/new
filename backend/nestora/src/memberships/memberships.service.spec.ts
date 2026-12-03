@@ -1,189 +1,107 @@
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { MembershipsService } from './memberships.service.js';
-import {
-  BadRequestException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
 
 describe('MembershipsService', () => {
   let service: MembershipsService;
-  let mockPrisma: any;
+  let tx: any;
+  let prisma: any;
+
+  const resident = { id: 'role-resident', name: 'RESIDENT', workspaceId: null, isCustom: false, permissions: [{ id: 'p1', code: 'workspace:view' }] };
+  const manager = { id: 'role-manager', name: 'MANAGER', workspaceId: null, isCustom: false, permissions: [{ id: 'p2', code: 'workspace:view' }] };
+  const member = (role = resident, status = 'ACTIVE', userId = 'member-id') => ({
+    id: 'membership-id', userId, workspaceId: 'workspace-id', roleId: role.id,
+    status, joinedAt: new Date(), role, user: { isActive: true },
+  });
+  const returned = (role = resident, status = 'ACTIVE', userId = 'member-id') => ({
+    id: 'membership-id', userId, status, joinedAt: new Date(),
+    user: { id: userId, fullName: 'Member', email: 'member@example.com', avatar: null, phone: null },
+    role: { id: role.id, name: role.name, isCustom: role.isCustom, permissions: role.permissions },
+  });
 
   beforeEach(() => {
-    mockPrisma = {
+    tx = {
+      workspace: { findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', building: { workspaceId: 'workspace-id' }, household: null }) },
       membership: {
-        findMany: vi.fn(),
-        findFirst: vi.fn(),
-        findUnique: vi.fn(),
-        update: vi.fn(),
+        findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), count: vi.fn().mockResolvedValue(1),
       },
-      role: {
-        findFirst: vi.fn(),
-      },
-      auditLog: {
-        create: vi.fn(),
-      },
+      role: { findFirst: vi.fn() },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+      notification: { create: vi.fn().mockResolvedValue({}) },
     };
-
-    service = new MembershipsService(mockPrisma);
+    prisma = {
+      ...tx,
+      $transaction: vi.fn(async (callback: (client: any) => unknown) => callback(tx)),
+    };
+    service = new MembershipsService(prisma);
   });
 
-  describe('findAll', () => {
-    it('returns all workspace members with user profile and role details', async () => {
-      mockPrisma.membership.findMany.mockResolvedValue([
-        {
-          id: 'mem-1',
-          userId: 'u1',
-          status: 'ACTIVE',
-          joinedAt: new Date(),
-          user: { id: 'u1', fullName: 'Alice', email: 'alice@test.com' },
-          role: {
-            id: 'r1',
-            name: 'OWNER',
-            isCustom: false,
-            permissions: [{ id: 'p1', code: 'workspace:view' }],
-          },
-        },
-      ]);
-
-      const result = await service.findAll('ws-1');
-      expect(result).toHaveLength(1);
-      expect(result[0].user.fullName).toBe('Alice');
-      expect(result[0].role.name).toBe('OWNER');
-      expect(result[0].role.permissions).toContain('workspace:view');
-    });
+  it('lists members with assigned role and effective permissions', async () => {
+    tx.membership.findMany.mockResolvedValue([{
+      ...returned(resident),
+      user: { id: 'member-id', fullName: 'Member', email: 'member@example.com', avatar: null, phone: null },
+    }]);
+    const result = await service.findAll('workspace-id');
+    expect(result[0].role.name).toBe('RESIDENT');
+    expect(result[0].role.permissions).toContain('workspace:view');
   });
 
-  describe('update', () => {
-    it('updates member status successfully', async () => {
-      mockPrisma.membership.findFirst.mockResolvedValue({
-        id: 'mem-2',
-        workspaceId: 'ws-1',
-        role: { name: 'RESIDENT' },
-      });
-      mockPrisma.membership.update.mockResolvedValue({
-        id: 'mem-2',
-        userId: 'u2',
-        status: 'SUSPENDED',
-        joinedAt: new Date(),
-        user: { id: 'u2', fullName: 'Bob', email: 'bob@test.com' },
-        role: { id: 'r2', name: 'RESIDENT', isCustom: false, permissions: [] },
-      });
-      mockPrisma.auditLog.create.mockResolvedValue({});
-
-      const result = await service.update(
-        'ws-1',
-        'mem-2',
-        'operator-id',
-        { status: 'SUSPENDED' },
-        false,
-      );
-
-      expect(result.status).toBe('SUSPENDED');
-      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            action: 'MEMBERSHIP_UPDATED',
-          }),
-        }),
-      );
+  it('promotes an active RESIDENT to MANAGER for the OWNER and audits/notifies', async () => {
+    tx.membership.findFirst.mockResolvedValue(member());
+    tx.membership.findUnique.mockResolvedValue({
+      status: 'ACTIVE', role: { name: 'OWNER', permissions: [] },
     });
-
-    it('rejects changing status or role of workspace OWNER', async () => {
-      mockPrisma.membership.findFirst.mockResolvedValue({
-        id: 'mem-owner',
-        workspaceId: 'ws-1',
-        roleId: 'owner-role-id',
-        role: { name: 'OWNER' },
-      });
-
-      await expect(
-        service.update('ws-1', 'mem-owner', 'op-id', { status: 'SUSPENDED' }),
-      ).rejects.toThrow(BadRequestException);
-
-      await expect(
-        service.update('ws-1', 'mem-owner', 'op-id', { roleId: 'other-role' }),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('rejects assigning OWNER role directly via membership update', async () => {
-      mockPrisma.membership.findFirst.mockResolvedValue({
-        id: 'mem-resident',
-        workspaceId: 'ws-1',
-        roleId: 'resident-role-id',
-        role: { name: 'RESIDENT' },
-      });
-      mockPrisma.role.findFirst.mockResolvedValue({
-        id: 'owner-role-id',
-        name: 'OWNER',
-        permissions: [],
-      });
-
-      await expect(
-        service.update('ws-1', 'mem-resident', 'op-id', {
-          roleId: 'owner-role-id',
-        }),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('prevents privilege escalation when operator assigns a role with permissions they lack', async () => {
-      mockPrisma.membership.findFirst.mockResolvedValue({
-        id: 'mem-target',
-        workspaceId: 'ws-1',
-        roleId: 'resident-role-id',
-        role: { name: 'RESIDENT' },
-      });
-      mockPrisma.role.findFirst.mockResolvedValue({
-        id: 'elevated-role-id',
-        name: 'CUSTOM_ADMIN',
-        permissions: [{ code: 'admin:configure' }],
-      });
-      mockPrisma.membership.findUnique.mockResolvedValue({
-        // Operator membership
-        role: {
-          name: 'MANAGER',
-          permissions: [{ code: 'members:update_status' }], // lacks admin:configure
-        },
-      });
-
-      await expect(
-        service.update('ws-1', 'mem-target', 'operator-id', {
-          roleId: 'elevated-role-id',
-        }),
-      ).rejects.toThrow(ForbiddenException);
-    });
+    tx.role.findFirst.mockResolvedValue(manager);
+    tx.membership.update.mockResolvedValue(returned(manager));
+    const result = await service.update('workspace-id', 'membership-id', 'owner-id', { roleId: manager.id });
+    expect(result.role.name).toBe('MANAGER');
+    expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'MEMBERSHIP_PROMOTED_TO_MANAGER' }) }));
+    expect(tx.notification.create).toHaveBeenCalled();
   });
 
-  describe('remove', () => {
-    it('marks member status as LEFT', async () => {
-      mockPrisma.membership.findFirst.mockResolvedValue({
-        id: 'mem-target',
-        workspaceId: 'ws-1',
-        role: { name: 'RESIDENT' },
-      });
-      mockPrisma.membership.update.mockResolvedValue({});
-      mockPrisma.auditLog.create.mockResolvedValue({});
-
-      const result = await service.remove('ws-1', 'mem-target', 'operator-id');
-      expect(result.message).toContain('successfully removed');
-      expect(mockPrisma.membership.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: { status: 'LEFT' },
-        }),
-      );
+  it('does not let a default MANAGER assign MANAGER or another role without roles:assign', async () => {
+    tx.membership.findFirst.mockResolvedValue(member());
+    tx.membership.findUnique.mockResolvedValue({
+      status: 'ACTIVE', role: { name: 'MANAGER', permissions: [{ code: 'members:update_status' }] },
     });
+    await expect(service.update('workspace-id', 'membership-id', 'manager-id', { roleId: manager.id }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(tx.membership.update).not.toHaveBeenCalled();
+  });
 
-    it('rejects removing workspace OWNER', async () => {
-      mockPrisma.membership.findFirst.mockResolvedValue({
-        id: 'mem-owner',
-        workspaceId: 'ws-1',
-        role: { name: 'OWNER' },
-      });
+  it('blocks self-promotion, direct OWNER assignment and platform-role assignment', async () => {
+    tx.membership.findFirst.mockResolvedValue(member(resident, 'ACTIVE', 'operator-id'));
+    await expect(service.update('workspace-id', 'membership-id', 'operator-id', { roleId: manager.id }))
+      .rejects.toBeInstanceOf(BadRequestException);
 
-      await expect(
-        service.remove('ws-1', 'mem-owner', 'op-id'),
-      ).rejects.toThrow(BadRequestException);
-    });
+    tx.membership.findFirst.mockResolvedValue(member());
+    tx.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER', permissions: [] } });
+    tx.role.findFirst.mockResolvedValue({ ...manager, name: 'OWNER' });
+    await expect(service.update('workspace-id', 'membership-id', 'owner-id', { roleId: manager.id }))
+      .rejects.toBeInstanceOf(BadRequestException);
+
+    tx.role.findFirst.mockResolvedValue({ ...manager, name: 'PLATFORM_ADMIN' });
+    await expect(service.update('workspace-id', 'membership-id', 'owner-id', { roleId: manager.id }))
+      .rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('demotes a MANAGER only to the workspace default role', async () => {
+    tx.membership.findFirst.mockResolvedValue(member(manager));
+    tx.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER', permissions: [] } });
+    tx.role.findFirst.mockResolvedValue(resident);
+    tx.membership.update.mockResolvedValue(returned(resident));
+    const result = await service.update('workspace-id', 'membership-id', 'owner-id', { roleId: resident.id });
+    expect(result.role.name).toBe('RESIDENT');
+    expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'MEMBERSHIP_DEMOTED_FROM_MANAGER' }) }));
+  });
+
+  it('refuses to restore LEFT membership or assign roles to inactive accounts', async () => {
+    tx.membership.findFirst.mockResolvedValue(member(resident, 'LEFT'));
+    await expect(service.update('workspace-id', 'membership-id', 'owner-id', { status: 'ACTIVE' }))
+      .rejects.toBeInstanceOf(ConflictException);
+
+    tx.membership.findFirst.mockResolvedValue({ ...member(), user: { isActive: false } });
+    tx.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER', permissions: [] } });
+    await expect(service.update('workspace-id', 'membership-id', 'owner-id', { roleId: manager.id }))
+      .rejects.toBeInstanceOf(ConflictException);
   });
 });
-

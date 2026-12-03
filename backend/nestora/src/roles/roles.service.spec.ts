@@ -25,8 +25,11 @@ describe('RolesService', () => {
       },
       membership: {
         findUnique: vi.fn(),
+        findMany: vi.fn(),
         count: vi.fn(),
       },
+      workspace: { findUnique: vi.fn() },
+      notification: { createMany: vi.fn() },
       auditLog: {
         create: vi.fn(),
       },
@@ -51,12 +54,16 @@ describe('RolesService', () => {
   describe('getAvailableRoles', () => {
     it('returns global predefined and workspace-specific roles', async () => {
       mockPrisma.role.findMany.mockResolvedValue([
-        { id: 'r1', name: 'OWNER', workspaceId: null, permissions: [] },
+        { id: 'r1', name: 'MANAGER', workspaceId: null, permissions: [] },
         { id: 'r2', name: 'CUSTOM_ROLE', workspaceId: 'ws-1', permissions: [] },
+        { id: 'r3', name: 'RESIDENT', workspaceId: null, permissions: [] },
       ]);
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
+      mockPrisma.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER', permissions: [] } });
 
-      const result = await service.getAvailableRoles('ws-1');
-      expect(result).toHaveLength(2);
+      const result = await service.getAvailableRoles('ws-1', 'owner-id');
+      expect(result).toHaveLength(3);
+      expect(result.map((role) => role.name)).not.toContain('OWNER');
       expect(mockPrisma.role.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
@@ -64,6 +71,30 @@ describe('RolesService', () => {
           },
         }),
       );
+    });
+
+    it('returns no assignable roles to a default MANAGER without roles:assign', async () => {
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
+      mockPrisma.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'MANAGER', permissions: [{ code: 'roles:view' }] } });
+      await expect(service.getAvailableRoles('ws-1', 'manager-id')).resolves.toEqual([]);
+      expect(mockPrisma.role.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getInvitationRoles', () => {
+    it('filters invitation choices by workspace type and excludes privileged roles', async () => {
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
+      mockPrisma.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER', permissions: [] } });
+      mockPrisma.role.findMany.mockResolvedValue([
+        { id: 'owner', name: 'OWNER', workspaceId: null, permissions: [] },
+        { id: 'manager', name: 'MANAGER', workspaceId: null, permissions: [] },
+        { id: 'provider', name: 'PROVIDER', workspaceId: null, permissions: [] },
+        { id: 'resident', name: 'RESIDENT', workspaceId: null, permissions: [] },
+        { id: 'roommate', name: 'ROOMMATE', workspaceId: null, permissions: [] },
+        { id: 'custom', name: 'BUILDING_HELPER', isCustom: true, workspaceId: 'ws-1', permissions: [] },
+      ]);
+      const roles = await service.getInvitationRoles('ws-1', 'owner1');
+      expect(roles.map(role => role.name)).toEqual(['RESIDENT', 'BUILDING_HELPER']);
     });
   });
 
@@ -114,6 +145,24 @@ describe('RolesService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
+    it('rejects platform-only names and permissions on workspace roles', async () => {
+      await expect(
+        service.createCustomRole('ws-1', 'owner-id', {
+          name: 'PLATFORM_ADMIN', permissionCodes: ['workspace:view'],
+        }, true),
+      ).rejects.toThrow(BadRequestException);
+
+      mockPrisma.role.findFirst.mockResolvedValue(null);
+      mockPrisma.permission.findMany.mockResolvedValue([
+        { id: 'admin-permission', code: 'admin:configure' },
+      ]);
+      await expect(
+        service.createCustomRole('ws-1', 'admin-id', {
+          name: 'PLATFORM_ACCESS', permissionCodes: ['admin:configure'],
+        }, true),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('prevents privilege escalation when non-owner grants unheld permissions', async () => {
       mockPrisma.role.findFirst.mockResolvedValue(null);
       mockPrisma.permission.findMany.mockResolvedValue([
@@ -138,6 +187,31 @@ describe('RolesService', () => {
   });
 
   describe('updateCustomRole', () => {
+    it('audits and notifies active users when role permissions change', async () => {
+      mockPrisma.role.findUnique.mockResolvedValue({
+        id: 'custom-role', name: 'CUSTOM', isCustom: true, workspaceId: 'ws-1',
+        permissions: [{ id: 'old', code: 'maintenance:view' }],
+      });
+      mockPrisma.permission.findMany.mockResolvedValue([
+        { id: 'new', code: 'maintenance:process' },
+      ]);
+      mockPrisma.membership.findUnique.mockResolvedValue({
+        status: 'ACTIVE', role: { name: 'OWNER', permissions: [] },
+      });
+      mockPrisma.role.update.mockResolvedValue({ id: 'custom-role', name: 'CUSTOM', permissions: [] });
+      mockPrisma.membership.findMany.mockResolvedValue([{ userId: 'member-1' }]);
+
+      await service.updateCustomRole('ws-1', 'custom-role', 'owner-1', {
+        permissionCodes: ['maintenance:process'],
+      });
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ action: 'ROLE_PERMISSIONS_UPDATED' }),
+      }));
+      expect(mockPrisma.notification.createMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.arrayContaining([expect.objectContaining({ userId: 'member-1', type: 'ROLE_PERMISSIONS_UPDATED' })]),
+      }));
+    });
+
     it('rejects modifying predefined global roles', async () => {
       mockPrisma.role.findUnique.mockResolvedValue({
         id: 'global-owner',

@@ -3,9 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   User as UserIcon,
   Mail,
-  Phone,
   Shield,
-  Bell,
   Palette,
   CheckCircle2,
   Save,
@@ -26,19 +24,10 @@ export const UserProfilePage: React.FC = () => {
   const { currentUser, updateCurrentUser, activeWorkspace } = useData();
   const navigate = useNavigate();
 
-  const [name, setName] = useState(currentUser.name);
-  const [email, setEmail] = useState(currentUser.email);
-  const [phone, setPhone] = useState(currentUser.phone || '');
-  const [avatarUrl, setAvatarUrl] = useState(currentUser.avatarUrl || '');
-  const [emergencyName, setEmergencyName] = useState(currentUser.emergencyContact?.name || '');
-  const [emergencyRelation, setEmergencyRelation] = useState(currentUser.emergencyContact?.relation || '');
-  const [emergencyPhone, setEmergencyPhone] = useState(currentUser.emergencyContact?.phone || '');
-
-  const [notifEmail, setNotifEmail] = useState(currentUser.notificationPreferences?.email ?? true);
-  const [notifPush, setNotifPush] = useState(currentUser.notificationPreferences?.push ?? true);
-  const [notifBills, setNotifBills] = useState(currentUser.notificationPreferences?.billsReminders ?? true);
-  const [notifMaint, setNotifMaint] = useState(currentUser.notificationPreferences?.maintenanceAlerts ?? true);
-  const [notifComm, setNotifComm] = useState(currentUser.notificationPreferences?.communityAnnouncements ?? true);
+  const [name, setName] = useState(currentUser?.name);
+  const [email, setEmail] = useState(currentUser?.email);
+  const [phone, setPhone] = useState(currentUser?.phone || '');
+  const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || '');
 
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -46,22 +35,10 @@ export const UserProfilePage: React.FC = () => {
 
   // Synchronize local form inputs when currentUser updates
   useEffect(() => {
-    setName(currentUser.name);
-    setEmail(currentUser.email);
-    setPhone(currentUser.phone || '');
-    setAvatarUrl(currentUser.avatarUrl || '');
-    if (currentUser.emergencyContact) {
-      setEmergencyName(currentUser.emergencyContact.name || '');
-      setEmergencyRelation(currentUser.emergencyContact.relation || '');
-      setEmergencyPhone(currentUser.emergencyContact.phone || '');
-    }
-    if (currentUser.notificationPreferences) {
-      setNotifEmail(currentUser.notificationPreferences.email);
-      setNotifPush(currentUser.notificationPreferences.push);
-      setNotifBills(currentUser.notificationPreferences.billsReminders);
-      setNotifMaint(currentUser.notificationPreferences.maintenanceAlerts);
-      setNotifComm(currentUser.notificationPreferences.communityAnnouncements);
-    }
+    setName(currentUser?.name);
+    setEmail(currentUser?.email);
+    setPhone(currentUser?.phone || '');
+    setAvatarUrl(currentUser?.avatarUrl || '');
   }, [currentUser]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -74,18 +51,6 @@ export const UserProfilePage: React.FC = () => {
         email,
         phone,
         avatarUrl,
-        emergencyContact: {
-          name: emergencyName,
-          relation: emergencyRelation,
-          phone: emergencyPhone,
-        },
-        notificationPreferences: {
-          email: notifEmail,
-          push: notifPush,
-          billsReminders: notifBills,
-          maintenanceAlerts: notifMaint,
-          communityAnnouncements: notifComm,
-        },
       });
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 3500);
@@ -104,7 +69,7 @@ export const UserProfilePage: React.FC = () => {
             User Profile & Account Settings
           </h1>
           <p className="text-sm text-[#78847C] dark:text-[#B1BDB4] mt-0.5">
-            Manage your personal profile, household notifications, emergency contacts, and active workspace preferences
+            Manage your personal profile and account settings
           </p>
         </div>
         {isSaved && (
@@ -127,24 +92,23 @@ export const UserProfilePage: React.FC = () => {
         <div className="space-y-6">
           <Card className="text-center space-y-4">
             <div className="relative inline-block">
-              <img
-                src={currentUser.avatarUrl}
-                alt={currentUser.name}
-                className="w-24 h-24 rounded-full object-cover mx-auto border-4 border-[#E7EFE8] dark:border-[#354A3D] shadow-md"
-              />
-              <span className="absolute bottom-1 right-1 w-5 h-5 bg-emerald-500 border-2 border-white dark:border-[#26372E] rounded-full" />
+              {currentUser?.avatarUrl ? (
+                <img src={currentUser.avatarUrl} alt={currentUser.name} className="w-24 h-24 rounded-full object-cover mx-auto border-4 border-[#E7EFE8] dark:border-[#354A3D] shadow-md" />
+              ) : (
+                <div aria-label="Profile image unavailable" className="w-24 h-24 rounded-full mx-auto border-4 border-[#E7EFE8] dark:border-[#354A3D] bg-[#F3F5F2] dark:bg-[#1D2A23]" />
+              )}
             </div>
 
             <div>
               <h2 className="text-lg font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                {currentUser.name}
+                {currentUser?.name}
               </h2>
               <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                {currentUser.email}
+                {currentUser?.email}
               </p>
               <div className="flex justify-center gap-2 mt-2">
                 <Badge variant="primary" size="sm">
-                  {currentUser.role.replace('_', ' ')}
+                  {currentUser?.role?.replace(/_/g, ' ') ?? 'Workspace role unavailable'}
                 </Badge>
               </div>
             </div>
@@ -153,13 +117,13 @@ export const UserProfilePage: React.FC = () => {
               <div className="flex items-center justify-between text-[#78847C] dark:text-[#B1BDB4]">
                 <span>Active Workspace:</span>
                 <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">
-                  {activeWorkspace.name}
+                  {activeWorkspace?.name}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[#78847C] dark:text-[#B1BDB4]">
                 <span>Community Type:</span>
                 <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">
-                  {activeWorkspace.type === 'LIVING' ? 'Co-Living Living' : 'Buildings HOA'}
+                  {activeWorkspace?.type === 'LIVING' ? 'Living' : activeWorkspace?.type === 'BUILDING' ? 'Building' : 'Unavailable'}
                 </span>
               </div>
             </div>
@@ -171,7 +135,7 @@ export const UserProfilePage: React.FC = () => {
                 size="sm"
                 className="w-full"
                 icon={<Palette className="w-4 h-4 text-[#8FAF9A]" />}
-                onClick={() => navigate('/settings/appearance')}
+                onClick={() => navigate('/app/settings/appearance')}
               >
                 Go to Appearance Settings
               </Button>
@@ -186,7 +150,7 @@ export const UserProfilePage: React.FC = () => {
               </h3>
             </div>
             <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-              Two-Factor Authentication is active for this demo profile session.
+              Two-factor authentication is not currently available through the Nestora backend.
             </p>
             <Button
               type="button"
@@ -194,10 +158,11 @@ export const UserProfilePage: React.FC = () => {
               size="sm"
               className="w-full"
               icon={<Key className="w-4 h-4" />}
-              onClick={() => navigate('/auth/forgot-password')}
+              onClick={() => navigate('/app/settings/security')}
             >
-              Reset Password
+              Change Password
             </Button>
+            <button type="button" className="w-full text-center text-xs font-semibold text-[#78847C] hover:text-[#202B25] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#234B3A] dark:text-[#B1BDB4] dark:hover:text-[#F1F4F0]" onClick={() => navigate('/auth/forgot-password')}>Forgot your current password?</button>
           </Card>
 
           <Card className="space-y-3 border-[#E3EAE4] dark:border-[#354A3D] bg-[#F5F8F5]/50 dark:bg-[#1E2D23]/30">
@@ -227,129 +192,42 @@ export const UserProfilePage: React.FC = () => {
               <Input
                 label="Full Name"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => setName(e?.target?.value)}
                 required
               />
               <Input
                 label="Email Address"
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => setEmail(e?.target?.value)}
                 required
               />
               <Input
                 label="Direct Phone Number"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => setPhone(e?.target?.value)}
                 placeholder="+1 (415) 000-0000"
               />
               <Input
                 label="Profile Picture URL"
                 value={avatarUrl}
-                onChange={(e) => setAvatarUrl(e.target.value)}
+                onChange={(e) => setAvatarUrl(e?.target?.value)}
                 placeholder="https://images.unsplash.com/..."
               />
               <Input
                 label="Default Residence / Room"
-                value="Master Bedroom"
+                value=""
                 disabled
-                helperText="Assigned by Workspace Manager"
+                helperText="Residence or room assignment is not available from the current profile API."
               />
             </div>
           </Card>
 
           <Card className="space-y-4">
-            <div className="flex items-center gap-2 pb-2 border-b border-[#E3EAE4] dark:border-[#354A3D]">
-              <Phone className="w-4 h-4 text-[#234B3A] dark:text-[#8FAF9A]" />
-              <h2 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                Emergency Household Contact
-              </h2>
-            </div>
+            <h2 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">Notifications</h2>
             <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-              Used by building administration or roommates during facility emergencies.
+              Nestora currently supports in-app notifications. Email and push delivery are not implemented.
             </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Input
-                label="Contact Name"
-                value={emergencyName}
-                onChange={(e) => setEmergencyName(e.target.value)}
-                placeholder="Robert Lin"
-              />
-              <Input
-                label="Relationship"
-                value={emergencyRelation}
-                onChange={(e) => setEmergencyRelation(e.target.value)}
-                placeholder="e.g. Parent or Guardian"
-              />
-              <Input
-                label="Emergency Phone"
-                value={emergencyPhone}
-                onChange={(e) => setEmergencyPhone(e.target.value)}
-                placeholder="+1 (415) 555-0199"
-              />
-            </div>
-          </Card>
-
-          <Card className="space-y-4">
-            <div className="flex items-center gap-2 pb-2 border-b border-[#E3EAE4] dark:border-[#354A3D]">
-              <Bell className="w-4 h-4 text-[#234B3A] dark:text-[#8FAF9A]" />
-              <h2 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                Notification & Dispatch Preferences
-              </h2>
-            </div>
-
-            <div className="space-y-3">
-              {[
-                {
-                  label: 'Email Notifications & Summaries',
-                  desc: 'Receive digest for monthly common dues, major assemblies, and receipts.',
-                  val: notifEmail,
-                  setVal: setNotifEmail,
-                },
-                {
-                  label: 'In-App Urgent Push Alerts',
-                  desc: 'Immediate notifications for contractor interventions and water/power testing.',
-                  val: notifPush,
-                  setVal: setNotifPush,
-                },
-                {
-                  label: 'Upcoming Bill Reminders',
-                  desc: 'Alert 3 days prior to recurring utility and internet invoice deadlines.',
-                  val: notifBills,
-                  setVal: setNotifBills,
-                },
-                {
-                  label: 'Building Maintenance Dispatch Status',
-                  desc: 'Real-time updates when technicians accept or complete work orders.',
-                  val: notifMaint,
-                  setVal: setNotifMaint,
-                },
-                {
-                  label: 'Community & Household Announcements',
-                  desc: 'Notices posted by property board members and roommates.',
-                  val: notifComm,
-                  setVal: setNotifComm,
-                },
-              ].map((item, idx) => (
-                <div key={idx} className="flex items-center justify-between p-3 rounded-xl bg-[#F3F5F2]/50 dark:bg-[#1D2A23]/50 border border-[#E3EAE4] dark:border-[#354A3D]">
-                  <div>
-                    <p className="text-xs font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                      {item.label}
-                    </p>
-                    <p className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
-                      {item.desc}
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={item.val}
-                    onChange={(e) => item.setVal(e.target.checked)}
-                    className="w-4 h-4 text-[#234B3A] rounded border-[#E3EAE4] focus:ring-[#234B3A]"
-                  />
-                </div>
-              ))}
-            </div>
           </Card>
 
           <div className="flex justify-end">

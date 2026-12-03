@@ -373,7 +373,7 @@ export const LivingAmenitiesPage: React.FC = () => {
                             {res.title}
                           </h3>
                           <p className="text-xs text-[#234B3A] dark:text-[#8FAF9A] font-semibold mt-0.5">
-                            {res.facility?.name || 'Shared Space'} ({res.facility?.location || 'Common Area'})
+                            {res.facility?.name || 'Facility not provided'} ({res.facility?.location || 'Location not provided'})
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -396,7 +396,7 @@ export const LivingAmenitiesPage: React.FC = () => {
                         <div className="flex items-center justify-between">
                           <span>Reserved by:</span>
                           <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">
-                            {res.reserver?.fullName || currentUser?.name || 'Roommate'}
+                            {res.reserver?.fullName || currentUser?.name || 'Name not provided'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">

@@ -84,7 +84,11 @@ describe('WorkspaceGuard', () => {
   });
 
   it('allows active members and attaches workspace context, role, and permissions', async () => {
-    const mockWorkspace = { id: 'ws-1', name: 'Building A' };
+    const mockWorkspace = {
+      id: 'ws-1',
+      name: 'Building A',
+      status: 'ACTIVE',
+    };
     mockPrisma.membership.findUnique.mockResolvedValue({
       id: 'mem-1',
       status: 'ACTIVE',
@@ -115,6 +119,22 @@ describe('WorkspaceGuard', () => {
     const ctx = createMockContext({
       user: { id: 'user-2', isPlatformAdmin: false },
       params: { workspaceId: 'ws-secret' },
+      headers: {},
+    });
+
+    await expect(guard.canActivate(ctx)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('blocks normal members from unavailable workspaces', async () => {
+    mockPrisma.membership.findUnique.mockResolvedValue({
+      status: 'ACTIVE',
+      workspace: { id: 'ws-1', status: 'SUSPENDED' },
+      role: { name: 'OWNER', permissions: [] },
+    });
+
+    const ctx = createMockContext({
+      user: { id: 'user-1', isPlatformAdmin: false },
+      params: { id: 'ws-1' },
       headers: {},
     });
 

@@ -17,7 +17,7 @@
 const { Client } = require('pg');
 const path = require('path');
 const bcrypt = require('bcrypt');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 
 require('dotenv').config({ path: path.join(__dirname, '../../.env') });
 
@@ -169,12 +169,18 @@ async function main() {
             name: 'Demo Shared Home',
             description: 'Demo household for testing Nestora Living.',
             status: 'ACTIVE',
+            isDiscoverable: true,
+            allowJoinRequests: true,
+            allowProviderAssignments: true,
         });
         await upsert(client, 'workspaces', {
             id: IDS.buildingWorkspace,
             name: 'Demo Residence',
             description: 'Demo residential building for testing Nestora Buildings.',
             status: 'ACTIVE',
+            isDiscoverable: true,
+            allowJoinRequests: true,
+            allowProviderAssignments: true,
         });
 
         const roleRows = await client.query(
@@ -557,15 +563,22 @@ async function main() {
         });
 
         // Invitations, notifications and audit history.
+        const demoInvitationToken = 'nestora-demo-invitation-living-2026';
+        const demoInvitationTokenHash = createHash('sha256').update(demoInvitationToken).digest('hex');
+
         await upsert(client, 'invitations', {
             id: 'f7000000-0000-4000-8000-000000000001',
             email: 'new.member@nestora.demo',
-            token: 'nestora-demo-invitation-living-2026',
+            tokenHash: demoInvitationTokenHash,
             status: 'PENDING',
             expiresAt: dateTimeOffset(7, 23),
             createdAt: dateTimeOffset(-1, 11),
+            updatedAt: dateTimeOffset(-1, 11),
             workspaceId: IDS.livingWorkspace,
+            roleId: roles.ROOMMATE,
+            invitedById: users.livingOwner,
             invitedUserId: null,
+            acceptedAt: null,
         });
         const notifications = [
             ['f9000000-0000-4000-8000-000000000001', users.livingOwner, IDS.livingWorkspace, 'New shared expense', 'Weekly groceries was added.', 'EXPENSE'],

@@ -26,7 +26,7 @@ const storageMock = createStorageMock();
 
 import { storage } from '../services/storage';
 
-describe('Centralized Demo Storage Service', () => {
+describe('Nestora UI preference storage', () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -52,15 +52,25 @@ describe('Centralized Demo Storage Service', () => {
     expect(retrieved).toEqual(fallback);
   });
 
-  it('clears all Nestora demo keys without touching external storage items', () => {
+  it('clears Nestora UI preference keys without touching external storage items', () => {
     storage.set('test_key_1', { data: 1 });
     storage.set('test_key_2', { data: 2 });
     localStorage.setItem('external_system_pref', 'keep_me');
 
-    storage.clearAllDemoData();
+    storage.clearAllPreferences();
 
     expect(storage.get('test_key_1', null)).toBeNull();
     expect(storage.get('test_key_2', null)).toBeNull();
     expect(localStorage.getItem('external_system_pref')).toBe('keep_me');
+  });
+
+  it('migrates the legacy selected workspace preference and drops legacy app records', () => {
+    localStorage.setItem('nestora_demo_v1_active_workspace_id', JSON.stringify('ws_real_42'));
+    localStorage.setItem('nestora_demo_v1_current_user', JSON.stringify({ id: 'old-cache' }));
+
+    expect(storage.get('active_workspace_id', '')).toBe('ws_real_42');
+    expect(localStorage.getItem('nestora_ui_v1_active_workspace_id')).toBe(JSON.stringify('ws_real_42'));
+    expect(localStorage.getItem('nestora_demo_v1_active_workspace_id')).toBeNull();
+    expect(storage.get('current_user', null)).toBeNull();
   });
 });

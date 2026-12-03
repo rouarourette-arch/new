@@ -32,9 +32,9 @@ interface BuildingEventItem {
   title: string;
   type: 'MAINTENANCE' | 'MEETING' | 'COMMUNITY';
   date: string;
-  time: string;
-  location: string;
-  organizer: string;
+  time?: string | null;
+  location?: string | null;
+  organizer?: string | null;
   description?: string;
 }
 
@@ -59,83 +59,52 @@ export const BuildingsCalendarPage: React.FC = () => {
   const [organizer, setOrganizer] = useState('Board of Directors');
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadBuildingEvents = useCallback(async () => {
     if (!activeWorkspace?.id) return;
     setIsLoading(true);
+    setLoadError(null);
     try {
       const [fetchedMeetings, fetchedInterventions] = await Promise.all([
-        buildingsService.getMeetings(activeWorkspace.id, currentUser?.id).catch(() => []),
-        buildingsService.getInterventions(activeWorkspace.id).catch(() => []),
+        buildingsService.getMeetings(activeWorkspace.id, currentUser?.id),
+        buildingsService.getInterventions(activeWorkspace.id),
       ]);
 
       const combined: BuildingEventItem[] = [];
 
       // 1. Map General Assembly Meetings
-      (fetchedMeetings || []).forEach((m: any) => {
+      fetchedMeetings.forEach((m) => {
         combined.push({
           id: `meet_${m.id}`,
           rawId: m.id,
           sourceType: 'MEETING',
           title: m.title,
           type: 'MEETING',
-          date: m.date || (m.meetingDate ? m.meetingDate.slice(0, 10) : '2026-11-20'),
-          time: '18:00 - 20:30',
-          location: m.location || 'Building Community Hall',
-          organizer: 'Board of Directors & Syndic',
-          description: m.description,
+          date: m.date,
+          location: m.location,
         });
       });
 
       // 2. Map Maintenance Interventions
-      (fetchedInterventions || []).forEach((i: any) => {
+      fetchedInterventions.forEach((i) => {
         combined.push({
           id: `int_${i.id}`,
           rawId: i.id,
           sourceType: 'INTERVENTION',
-          title: `Intervention: ${i.instructions?.slice(0, 45) || 'Maintenance Window'}`,
+          title: `Intervention: ${i.instructions?.slice(0, 45) || ''}`,
           type: 'MAINTENANCE',
-          date: i.plannedDate || '2026-11-22',
-          time: '09:00 - 13:00',
-          location: 'Building Common Areas / Units',
-          organizer: i.serviceProvider?.companyName || 'Contractor Dispatch',
+          date: i.plannedDate || '',
+          organizer: i.serviceProvider?.name,
           description: i.instructions,
         });
       });
 
-      // 3. If list is empty, supply initial community schedule events
-      if (combined.length === 0) {
-        combined.push(
-          {
-            id: 'evt_1',
-            rawId: 'evt_1',
-            sourceType: 'CUSTOM',
-            title: 'Annual Fire Alarm Strobe Testing',
-            type: 'MAINTENANCE',
-            date: '2026-11-25',
-            time: '10:00 - 13:00',
-            location: 'All Units & Common Corridors',
-            organizer: 'Sentinel Fire & Board of Directors',
-            description: 'Routine testing of building alarm horns and strobes.',
-          },
-          {
-            id: 'evt_2',
-            rawId: 'evt_2',
-            sourceType: 'CUSTOM',
-            title: 'Q4 General Assembly of Co-Owners',
-            type: 'MEETING',
-            date: '2026-11-28',
-            time: '18:30 - 20:30',
-            location: 'Community Hall & Hybrid Meet',
-            organizer: 'Oakwood Co-Ownership Board',
-            description: 'Budget approval and elevator modernization resolution.',
-          }
-        );
-      }
-
       setEvents(combined);
     } catch (err) {
       console.warn('Failed to load building events:', err);
+      setEvents([]);
+      setLoadError('Calendar data could not be loaded. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -259,22 +228,7 @@ export const BuildingsCalendarPage: React.FC = () => {
             ...prev,
           ]);
         } else {
-          const newId = `evt_${Date.now()}`;
-          setEvents((prev) => [
-            {
-              id: newId,
-              rawId: newId,
-              sourceType: 'CUSTOM',
-              title: title.trim(),
-              type: classification,
-              date: eventDate,
-              time: eventTime.trim(),
-              location: location.trim(),
-              organizer: organizer.trim(),
-              description: description.trim(),
-            },
-            ...prev,
-          ]);
+          throw new Error('Only workspace meetings can be saved. Other calendar event types are pending backend integration.');
         }
       }
       setIsModalOpen(false);
@@ -289,11 +243,12 @@ export const BuildingsCalendarPage: React.FC = () => {
     try {
       if (item.sourceType === 'MEETING') {
         await buildingsService.deleteMeeting(activeWorkspace.id, item.rawId);
+        setEvents((prev) => prev.filter((e) => e.id !== item.id));
+      } else {
+        return;
       }
-      setEvents((prev) => prev.filter((e) => e.id !== item.id));
     } catch (err) {
-      console.warn('Delete meeting note:', err);
-      setEvents((prev) => prev.filter((e) => e.id !== item.id));
+      console.error('Failed to delete meeting:', err);
     }
   };
 

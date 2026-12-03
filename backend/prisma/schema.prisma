@@ -17,11 +17,33 @@ enum WorkspaceStatus {
   SUSPENDED
 }
 
+enum OnboardingJourney {
+  OWNER
+  LIVING_MEMBER
+  BUILDINGS_MEMBER
+  PROVIDER
+}
+
 enum MembershipStatus {
   PENDING
   ACTIVE
   SUSPENDED
   LEFT
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ProviderAssignmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  REVOKED
 }
 
 enum InvitationStatus {
@@ -72,20 +94,30 @@ enum AIActionStatus {
 // ----------------------
 
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  fullName     String
-  email        String   @unique
-  passwordHash String
-  phone        String?
-  avatar       String?
-  createdAt    DateTime @default(now())
-  isActive     Boolean  @default(true)
+  id                  String               @id @default(uuid()) @db.Uuid
+  fullName            String
+  email               String               @unique
+  passwordHash        String
+  phone               String?
+  avatar              String?
+  createdAt           DateTime             @default(now())
+  isActive            Boolean              @default(true)
+    onboardingJourney   OnboardingJourney?
+  accountSettings     AccountSettings?
+  sessions            UserSession[]
+  passwordResetTokens PasswordResetToken[]
+  providerProfile ProviderProfile?
+  serviceProvider ServiceProvider?
+  reviewedProviderAssignments ProviderAssignment[] @relation("ProviderAssignmentReviewer")
+  providerAssignmentEvents ProviderAssignmentEvent[]
 
-  accountSettings AccountSettings?
+  memberships           Membership[]
+  submittedJoinRequests JoinRequest[] @relation("JoinRequestRequester")
+  reviewedJoinRequests  JoinRequest[] @relation("JoinRequestReviewer")
 
-  memberships Membership[]
-
-  sentInvitations Invitation[] @relation("InvitedUser")
+  // Invitations
+  receivedInvitations Invitation[] @relation("InvitedUser")
+  createdInvitations  Invitation[] @relation("InvitationCreator")
 
   notifications Notification[]
 
@@ -142,6 +174,42 @@ model User {
 }
 
 // ----------------------
+// User Session
+// ----------------------
+
+model UserSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  tokenId   String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+// ----------------------
+// Password Reset Token
+// ----------------------
+
+model PasswordResetToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
+}
+
+// ----------------------
 // Account Settings
 // ----------------------
 
@@ -163,15 +231,20 @@ model AccountSettings {
 // ----------------------
 
 model Workspace {
-  id          String          @id @default(uuid()) @db.Uuid
-  name        String
-  description String?
-  status      WorkspaceStatus @default(ACTIVE)
-  createdAt   DateTime        @default(now())
+  id                String          @id @default(uuid()) @db.Uuid
+  name              String
+  description       String?
+  status            WorkspaceStatus @default(ACTIVE)
+  isDiscoverable    Boolean         @default(false)
+  allowJoinRequests Boolean         @default(false)
+  allowProviderAssignments Boolean @default(false)
+  createdAt         DateTime        @default(now())
 
-  memberships Membership[]
-  roles       Role[]
-  invitations Invitation[]
+  memberships  Membership[]
+  joinRequests JoinRequest[]
+  roles        Role[]
+  invitations  Invitation[]
+  providerAssignments ProviderAssignment[]
 
   building  Building?
   household Household?
@@ -179,6 +252,7 @@ model Workspace {
   notifications Notification[]
   auditLogs     AuditLog[]
 
+  @@index([status, isDiscoverable, createdAt])
   @@map("workspaces")
 }
 
@@ -206,6 +280,30 @@ model Membership {
 }
 
 // ----------------------
+// Join Request
+// ----------------------
+
+model JoinRequest {
+  id              String            @id @default(uuid()) @db.Uuid
+  requesterId     String            @db.Uuid
+  workspaceId     String            @db.Uuid
+  status          JoinRequestStatus @default(PENDING)
+  createdAt       DateTime          @default(now())
+  reviewerId      String?           @db.Uuid
+  reviewedAt      DateTime?
+  rejectionReason String?
+  cancelledAt     DateTime?
+
+  requester User      @relation("JoinRequestRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  reviewer  User?     @relation("JoinRequestReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([requesterId, createdAt])
+  @@index([workspaceId, status, createdAt])
+  @@map("join_requests")
+}
+
+// ----------------------
 // Role
 // ----------------------
 
@@ -221,8 +319,8 @@ model Role {
   workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   memberships Membership[]
-
   permissions Permission[]
+  invitations Invitation[]
 
   @@unique([workspaceId, name])
   @@map("roles")
@@ -247,21 +345,31 @@ model Permission {
 // ----------------------
 
 model Invitation {
-  id        String           @id @default(uuid()) @db.Uuid
-  email     String
-  token     String           @unique
-  status    InvitationStatus @default(PENDING)
-  expiresAt DateTime
-  createdAt DateTime         @default(now())
+  id         String           @id @default(uuid()) @db.Uuid
+  email      String
+  tokenHash  String           @unique
+  status     InvitationStatus @default(PENDING)
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
 
   workspaceId String    @db.Uuid
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
+  roleId String @db.Uuid
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  invitedById String? @db.Uuid
+  invitedBy   User?   @relation("InvitationCreator", fields: [invitedById], references: [id], onDelete: SetNull)
+
   invitedUserId String? @db.Uuid
-  invitedUser   User?   @relation("InvitedUser", fields: [invitedUserId], references: [id])
+  invitedUser   User?   @relation("InvitedUser", fields: [invitedUserId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId])
   @@index([email])
+  @@index([workspaceId, status])
+  @@index([expiresAt])
   @@map("invitations")
 }
 
@@ -556,10 +664,70 @@ model ServiceProvider {
   contactName String
   phone       String
   email       String
+  userId      String? @unique @db.Uuid
+  user        User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   interventions Intervention[]
 
   @@map("service_providers")
+}
+
+model ProviderProfile {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @db.Uuid
+  displayName       String
+  companyName       String?
+  contactName       String
+  phone             String
+  serviceCategories String[]
+  description       String?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments ProviderAssignment[]
+
+  @@map("provider_profiles")
+}
+
+model ProviderAssignment {
+  id                String                   @id @default(uuid()) @db.Uuid
+  providerProfileId String                   @db.Uuid
+  workspaceId       String                   @db.Uuid
+  status            ProviderAssignmentStatus @default(PENDING)
+  requestMessage    String?
+  rejectionReason   String?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  reviewedAt        DateTime?
+  cancelledAt       DateTime?
+  revokedAt         DateTime?
+  reviewerId        String?                  @db.Uuid
+
+  providerProfile ProviderProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  reviewer User? @relation("ProviderAssignmentReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  events ProviderAssignmentEvent[]
+
+  @@index([providerProfileId, createdAt])
+  @@index([workspaceId, status, createdAt])
+  @@map("provider_assignments")
+}
+
+model ProviderAssignmentEvent {
+  id           String                   @id @default(uuid()) @db.Uuid
+  assignmentId String                   @db.Uuid
+  actorId      String                   @db.Uuid
+  status       ProviderAssignmentStatus
+  reason       String?
+  createdAt    DateTime                 @default(now())
+
+  assignment ProviderAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([assignmentId, createdAt])
+  @@map("provider_assignment_events")
 }
 
 // ----------------------
@@ -700,10 +868,10 @@ model Household {
   discussions   Discussion[]
   conversations Conversation[]
 
-  rules                 HouseholdRule[]
-  onboardingItems       OnboardingItem[]
-  guestEntries          GuestEntry[]
-  facilities            Facility[]
+  rules                HouseholdRule[]
+  onboardingItems      OnboardingItem[]
+  guestEntries         GuestEntry[]
+  facilities           Facility[]
   householdMaintenance HouseholdMaintenance[]
 
   @@map("households")
@@ -816,7 +984,7 @@ model Task {
   householdId String    @db.Uuid
   household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
 
-  assignees   User[]    @relation("TaskAssignees")
+  assignees User[] @relation("TaskAssignees")
 
   creatorId String @db.Uuid
   creator   User   @relation("CreatedTask", fields: [creatorId], references: [id])
@@ -1021,13 +1189,13 @@ model AIAction {
 // ----------------------
 
 model Discussion {
-  id          String   @id @default(uuid()) @db.Uuid
-  title       String
-  content     String
-  category    String   @default("GENERAL")
-  isPinned    Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String
+  content   String
+  category  String   @default("GENERAL")
+  isPinned  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   householdId String    @db.Uuid
   household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
@@ -1135,17 +1303,17 @@ model ChatMessage {
 // ----------------------
 
 model HouseholdRule {
-  id          String   @id @default(uuid()) @db.Uuid
-  householdId String   @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
+  householdId String    @db.Uuid
   household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
-  authorId    String   @db.Uuid
-  author      User     @relation("RuleAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  authorId    String    @db.Uuid
+  author      User      @relation("RuleAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   title       String
   description String
   category    String
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   acknowledgments RuleAcknowledgment[]
 
@@ -1223,8 +1391,8 @@ model GuestEntry {
 // ----------------------
 
 model Facility {
-  id          String   @id @default(uuid()) @db.Uuid
-  householdId String   @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
+  householdId String    @db.Uuid
   household   Household @relation(fields: [householdId], references: [workspaceId], onDelete: Cascade)
   name        String
   description String?
@@ -1232,10 +1400,10 @@ model Facility {
   hours       String?
   equipment   String?
   guidelines  String?
-  status      String   @default("AVAILABLE")
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  status      String    @default("AVAILABLE")
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   inspections  EquipmentInspection[]
   issues       FacilityIssue[]

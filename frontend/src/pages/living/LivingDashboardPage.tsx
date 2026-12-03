@@ -20,7 +20,6 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { StatCard } from '../../components/ui/StatCard';
 import { useData } from '../../contexts/DataContext';
-import { UserRole } from '../../types';
 
 export const LivingDashboardPage: React.FC = () => {
   const {
@@ -37,23 +36,24 @@ export const LivingDashboardPage: React.FC = () => {
   } = useData();
   const navigate = useNavigate();
 
-  const role = (activeWorkspace?.role || currentUser.role) as UserRole;
+  const role = activeWorkspace?.role ?? 'MEMBER';
   const isOwner = role === 'WORKSPACE_OWNER';
   const isManager = role === 'WORKSPACE_MANAGER';
   const isRoommate = role === 'ROOMMATE';
-  const canManage = isOwner || isManager;
+  const canManage = activeWorkspace?.permissions?.includes('members:view') === true;
+  const canCreateExpense = activeWorkspace?.permissions?.includes('expenses:create') === true;
 
   // Personal data filtered for roommate
-  const myMember = members.find((m) => m.email === currentUser.email || m.userId === currentUser.id) || members[0];
+  const myMember = members.find((m) => m.userId === currentUser.id);
   const myTasks = tasks.filter(
-    (t) => myMember && (t.assignedToId === myMember.id || t.assignedToId === myMember.userId || t.assignedToName === currentUser.name || t.assignedToName === myMember.name)
+    (t) => myMember && (t.assignedToId === myMember.id || t.assignedToId === myMember.userId)
   );
   const pendingShopping = shoppingList.filter((s) => !s.purchased);
   const totalExpensesThisMonth = expenses.reduce((acc, curr) => acc + curr.amount, 0);
 
   // For roommate: personal settlement balance
   const myDebts = settlements.filter(
-    (s) => s.status !== 'CONFIRMED' && myMember && (s.fromMemberId === myMember.id || s.fromMemberName === currentUser.name || s.fromMemberName === myMember.name)
+    (s) => s.status !== 'CONFIRMED' && myMember && s.fromMemberId === myMember.id
   );
   const myDebtTotal = myDebts.reduce((acc, s) => acc + s.amount, 0);
 
@@ -67,10 +67,10 @@ export const LivingDashboardPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="text-xl">🏡</span>
             <Badge variant="accent" size="sm">
-              {activeWorkspace.name}
+              {activeWorkspace?.name}
             </Badge>
             <Badge variant="neutral" size="sm">
-              {role === 'WORKSPACE_OWNER' ? 'Owner' : role === 'WORKSPACE_MANAGER' ? 'Manager' : 'Roommate'}
+              {role === 'WORKSPACE_OWNER' ? 'Owner' : role === 'WORKSPACE_MANAGER' ? 'Manager' : role === 'ROOMMATE' ? 'Roommate' : role === 'RESIDENT' ? 'Resident' : 'Member'}
             </Badge>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
@@ -85,19 +85,19 @@ export const LivingDashboardPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 relative z-10">
-          <Button
+          {canCreateExpense && <Button
             variant="accent"
             size="sm"
             icon={<Plus className="w-4 h-4" />}
-            onClick={() => navigate('/living/expenses')}
+            onClick={() => navigate('/app/living/expenses')}
           >
             Log Expense
-          </Button>
+          </Button>}
           {canManage && (
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => navigate('/living/members')}
+              onClick={() => navigate('/app/living/members')}
             >
               Manage Members
             </Button>
@@ -121,8 +121,6 @@ export const LivingDashboardPage: React.FC = () => {
             <StatCard
               title="Household Expenses"
               value={`$${totalExpensesThisMonth.toFixed(2)}`}
-              change="+8.4%"
-              changeType="positive"
               subtitle="Current billing cycle"
               icon={<Receipt className="w-5 h-5" />}
             />
@@ -133,7 +131,7 @@ export const LivingDashboardPage: React.FC = () => {
               icon={<ShoppingCart className="w-5 h-5" />}
             />
             <StatCard
-              title="House Roommates"
+              title="Household Members"
               value={members.length}
               subtitle={activeWorkspace.name}
               icon={<Users className="w-5 h-5" />}
@@ -152,7 +150,7 @@ export const LivingDashboardPage: React.FC = () => {
                       Chore Rotation & Schedule
                     </h2>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate('/living/tasks')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/tasks')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                     All Tasks
                   </Button>
                 </div>
@@ -199,7 +197,7 @@ export const LivingDashboardPage: React.FC = () => {
                       Recent Shared Expenses & Splits
                     </h2>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate('/living/expenses')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/expenses')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                     Open Ledger
                   </Button>
                 </div>
@@ -230,7 +228,7 @@ export const LivingDashboardPage: React.FC = () => {
                     <ShoppingCart className="w-5 h-5 text-[#234B3A] dark:text-[#8FAF9A]" />
                     <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">Shared Pantry Restock</h2>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate('/living/shopping')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/shopping')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                     Pantry List
                   </Button>
                 </div>
@@ -270,12 +268,12 @@ export const LivingDashboardPage: React.FC = () => {
                         </div>
                       </div>
                       <Badge variant={m.role === 'WORKSPACE_MANAGER' || m.role === 'WORKSPACE_OWNER' ? 'primary' : 'neutral'} size="sm">
-                        {m.role === 'WORKSPACE_OWNER' ? 'Owner' : m.role === 'WORKSPACE_MANAGER' ? 'Manager' : 'Roommate'}
+                        {m.role === 'WORKSPACE_OWNER' ? 'Owner' : m.role === 'WORKSPACE_MANAGER' ? 'Manager' : m.role === 'ROOMMATE' ? 'Roommate' : m.role === 'RESIDENT' ? 'Resident' : 'Member'}
                       </Badge>
                     </div>
                   ))}
                 </div>
-                <Button variant="outline" size="sm" className="w-full" onClick={() => navigate('/living/members')}>
+                <Button variant="outline" size="sm" className="w-full" onClick={() => navigate('/app/living/members')}>
                   Manage Roommate Profiles
                 </Button>
               </Card>
@@ -322,7 +320,7 @@ export const LivingDashboardPage: React.FC = () => {
                   <CheckSquare className="w-5 h-5 text-[#234B3A] dark:text-[#8FAF9A]" />
                   <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">My Assigned Chores</h2>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => navigate('/living/tasks')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/tasks')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                   All Tasks
                 </Button>
               </div>
@@ -358,7 +356,7 @@ export const LivingDashboardPage: React.FC = () => {
                   <Receipt className="w-5 h-5 text-[#234B3A] dark:text-[#8FAF9A]" />
                   <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">My Expense Share</h2>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => navigate('/living/expenses')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/expenses')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                   View All
                 </Button>
               </div>
@@ -394,7 +392,7 @@ export const LivingDashboardPage: React.FC = () => {
                   <ShoppingCart className="w-5 h-5 text-[#234B3A] dark:text-[#8FAF9A]" />
                   <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">Shared Pantry</h2>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => navigate('/living/shopping')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/shopping')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                   Full List
                 </Button>
               </div>
@@ -418,7 +416,7 @@ export const LivingDashboardPage: React.FC = () => {
                   <Bell className="w-5 h-5 text-[#234B3A] dark:text-[#8FAF9A]" />
                   <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">Upcoming Bills</h2>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => navigate('/living/bills')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
+                <Button variant="ghost" size="sm" onClick={() => navigate('/app/living/bills')} icon={<ArrowRight className="w-3.5 h-3.5" />} iconPosition="right">
                   All Bills
                 </Button>
               </div>

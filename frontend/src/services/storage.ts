@@ -1,15 +1,28 @@
 /**
- * Centralized Demo Persistence Layer
+ * Nestora UI Preference Storage
  *
- * Provides safe, typed local storage abstraction for demo data persistence across refreshes.
+ * Stores non-authoritative UI preferences and selection hints only.
  * Features:
  * - Namespace isolation to prevent collisions
  * - Graceful fallback on corrupted or invalid JSON
  * - Zero storage of passwords, access tokens, or sensitive credentials
- * - Demo reset mechanism back to initial state
  */
 
-const STORAGE_PREFIX = 'nestora_demo_v1_';
+const STORAGE_PREFIX = 'nestora_ui_v1_';
+const LEGACY_STORAGE_PREFIX = 'nestora_demo_v1_';
+
+function migrateLegacyValue(key: string): string | null {
+  const legacyKey = LEGACY_STORAGE_PREFIX + key;
+  const raw = localStorage.getItem(legacyKey);
+  if (raw === null) return null;
+  // Migrate only the workspace selection hint; legacy business records are
+  // deliberately ignored and removed from the obsolete namespace.
+  if (key === 'active_workspace_id') {
+    localStorage.setItem(STORAGE_PREFIX + key, raw);
+  }
+  localStorage.removeItem(legacyKey);
+  return key === 'active_workspace_id' ? raw : null;
+}
 
 export const storage = {
   /**
@@ -18,12 +31,13 @@ export const storage = {
   get<T>(key: string, defaultValue: T): T {
     if (typeof window === 'undefined') return defaultValue;
     try {
-      const raw = localStorage.getItem(STORAGE_PREFIX + key);
+      let raw = localStorage.getItem(STORAGE_PREFIX + key);
+      if (raw === null) raw = migrateLegacyValue(key);
       if (raw === null) return defaultValue;
       const parsed = JSON.parse(raw);
       return parsed as T;
     } catch (err) {
-      console.warn(`[Nestora Storage] Error parsing key "${key}", falling back to default:`, err);
+      console.warn(`[Nestora Storage] Error parsing preference "${key}":`, err);
       return defaultValue;
     }
   },
@@ -53,22 +67,22 @@ export const storage = {
   },
 
   /**
-   * Reset all Nestora demo data back to initial defaults
+   * Clear Nestora UI preference keys.
    */
-  clearAllDemoData(): void {
+  clearAllPreferences(): void {
     if (typeof window === 'undefined') return;
     try {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && key.startsWith(STORAGE_PREFIX)) {
+        if (key && (key.startsWith(STORAGE_PREFIX) || key.startsWith(LEGACY_STORAGE_PREFIX))) {
           keysToRemove.push(key);
         }
       }
       keysToRemove.forEach((k) => localStorage.removeItem(k));
-      console.info(`[Nestora Storage] Cleared ${keysToRemove.length} demo data keys.`);
+      console.info(`[Nestora Storage] Cleared ${keysToRemove.length} preference keys.`);
     } catch (err) {
-      console.error('[Nestora Storage] Failed to reset demo data:', err);
+      console.error('[Nestora Storage] Failed to clear preferences:', err);
     }
   },
 };

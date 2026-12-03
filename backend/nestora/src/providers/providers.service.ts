@@ -1,0 +1,175 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, ProviderAssignmentStatus, WorkspaceStatus } from '../../../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { ProviderAssignmentDecisionDto, ProviderAssignmentRequestDto, ProviderProfileDto } from './dto/provider.dto.js';
+
+const REVIEW_PERMISSION = 'provider_assignments:review';
+
+@Injectable()
+export class ProvidersService {
+  constructor(private readonly prisma: PrismaService, private readonly notifications: NotificationsService) {}
+
+  async getProfile(userId: string) {
+    return this.prisma.providerProfile.findUnique({ where: { userId } });
+  }
+
+  async saveProfile(userId: string, dto: ProviderProfileDto) {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, isActive: true }, select: { id: true } });
+    if (!user) throw new ForbiddenException('Active account required');
+    return this.prisma.providerProfile.upsert({
+      where: { userId },
+      create: { userId, displayName: dto.displayName.trim(), companyName: dto.companyName?.trim() || null, contactName: dto.contactName.trim(), phone: dto.phone.trim(), serviceCategories: dto.serviceCategories, description: dto.description?.trim() || null },
+      update: { displayName: dto.displayName.trim(), companyName: dto.companyName?.trim() || null, contactName: dto.contactName.trim(), phone: dto.phone.trim(), serviceCategories: dto.serviceCategories, description: dto.description?.trim() || null },
+    });
+  }
+
+  async discoverWorkspaces(query: { type?: 'BUILDING' | 'LIVING'; search?: string; page?: number; limit?: number }) {
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(50, Math.max(1, query.limit ?? 20));
+    if (!Number.isInteger(page) || page > 100000 || !Number.isInteger(limit) || (query.type && !['BUILDING', 'LIVING'].includes(query.type))) throw new BadRequestException('Invalid discovery filters');
+    if (query.search && query.search.trim().length < 2) throw new BadRequestException('Search must contain at least 2 characters');
+    if (query.search && query.search.length > 100) throw new BadRequestException('Search must not exceed 100 characters');
+    const where: Prisma.WorkspaceWhereInput = {
+      status: WorkspaceStatus.ACTIVE,
+      isDiscoverable: true,
+      allowProviderAssignments: true,
+      ...(query.type === 'BUILDING' ? { building: { isNot: null }, household: { is: null } } : query.type === 'LIVING' ? { building: { is: null }, household: { isNot: null } } : { OR: [{ building: { isNot: null }, household: { is: null } }, { building: { is: null }, household: { isNot: null } }] }),
+      ...(query.search ? { name: { contains: query.search.trim(), mode: 'insensitive' } } : {}),
+    };
+    const [total, items] = await Promise.all([
+      this.prisma.workspace.count({ where }),
+      this.prisma.workspace.findMany({ where, select: { id: true, name: true, description: true, building: { select: { workspaceId: true } }, household: { select: { workspaceId: true } } }, orderBy: [{ name: 'asc' }, { id: 'asc' }], skip: (page - 1) * limit, take: limit }),
+    ]);
+    return { workspaces: items.map(({ building, household, ...w }) => ({ ...w, type: building ? 'BUILDING' : 'LIVING' })), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
+
+  async submit(userId: string, workspaceId: string, dto: ProviderAssignmentRequestDto) {
+    const profile = await this.prisma.providerProfile.findFirst({ where: { userId, isActive: true, user: { isActive: true } } });
+    if (!profile) throw new BadRequestException('Create an active provider profile before requesting assignment');
+    const workspace = await this.prisma.workspace.findFirst({ where: { id: workspaceId, status: WorkspaceStatus.ACTIVE, isDiscoverable: true, allowProviderAssignments: true, OR: [{ building: { isNot: null }, household: { is: null } }, { building: { is: null }, household: { isNot: null } }] }, select: { id: true, name: true } });
+    if (!workspace) throw new NotFoundException('Eligible workspace not found');
+    const prior = await this.prisma.providerAssignment.findFirst({ where: { providerProfileId: profile.id, workspaceId, status: { in: [ProviderAssignmentStatus.PENDING, ProviderAssignmentStatus.APPROVED] } } });
+    if (prior) throw new ConflictException('An active assignment request or assignment already exists');
+    let assignment;
+    try {
+      assignment = await this.prisma.$transaction(async tx => {
+        const created = await tx.providerAssignment.create({ data: { providerProfileId: profile.id, workspaceId, requestMessage: dto.requestMessage?.trim() || null } });
+        await tx.providerAssignmentEvent.create({ data: { assignmentId: created.id, actorId: userId, status: ProviderAssignmentStatus.PENDING } });
+        await tx.auditLog.create({ data: { action: 'PROVIDER_ASSIGNMENT_SUBMITTED', entityType: 'PROVIDER_ASSIGNMENT', entityId: created.id, userId, workspaceId } });
+        const reviewers = await tx.membership.findMany({ where: { workspaceId, status: 'ACTIVE', workspace: { status: 'ACTIVE' }, role: { OR: [{ name: 'OWNER' }, { permissions: { some: { code: REVIEW_PERMISSION } } }] } }, select: { userId: true } });
+        for (const reviewer of reviewers) await this.notifications.createNotificationInTransaction(tx, reviewer.userId, 'Provider assignment request', `${profile.displayName} requested assignment to ${workspace.name}.`, 'PROVIDER_ASSIGNMENT_REQUEST', workspaceId);
+        return created;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException('An active assignment request already exists');
+      throw error;
+    }
+    return assignment;
+  }
+
+  async myAssignments(userId: string) {
+    const profile = await this.prisma.providerProfile.findUnique({ where: { userId } });
+    if (!profile) return [];
+    return this.prisma.providerAssignment.findMany({ where: { providerProfileId: profile.id }, include: { workspace: { select: { id: true, name: true, status: true, building: { select: { workspaceId: true } }, household: { select: { workspaceId: true } } } } }, orderBy: { createdAt: 'desc' } });
+  }
+
+  async getMyAssignment(userId: string, assignmentId: string) {
+    const assignment = await this.prisma.providerAssignment.findFirst({ where: { id: assignmentId, providerProfile: { userId } }, include: { events: { select: { status: true, reason: true, createdAt: true } }, workspace: { select: { id: true, name: true, status: true, building: { select: { workspaceId: true } }, household: { select: { workspaceId: true } } } } } });
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    return assignment;
+  }
+
+  async selectAssignment(userId: string, assignmentId: string) {
+    return this.prisma.$transaction(async tx => {
+      const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
+      const workspace = await tx.workspace.findUnique({ where: { id: assignment.workspaceId }, select: { id: true, name: true, building: { select: { workspaceId: true } }, household: { select: { workspaceId: true } } } });
+      if (!workspace) throw new NotFoundException('Workspace not found');
+      return {
+        assignmentId: assignment.id,
+        workspace: { id: workspace.id, name: workspace.name, type: workspace.building ? 'BUILDING' : 'LIVING' },
+        role: 'PROVIDER',
+        capabilities: ['INTERVENTION_VIEW_ASSIGNED', 'INTERVENTION_UPDATE_ASSIGNED'],
+      };
+    });
+  }
+
+  async cancel(userId: string, assignmentId: string) {
+    const profile = await this.prisma.providerProfile.findUnique({ where: { userId } });
+    if (!profile) throw new NotFoundException('Assignment not found');
+    return this.prisma.$transaction(async tx => {
+      const changed = await tx.providerAssignment.updateMany({ where: { id: assignmentId, providerProfileId: profile.id, status: ProviderAssignmentStatus.PENDING }, data: { status: ProviderAssignmentStatus.CANCELLED, cancelledAt: new Date() } });
+      if (!changed.count) throw new NotFoundException('Pending assignment not found');
+      const updated = await tx.providerAssignment.findUniqueOrThrow({ where: { id: assignmentId } });
+      await tx.providerAssignmentEvent.create({ data: { assignmentId, actorId: userId, status: ProviderAssignmentStatus.CANCELLED } });
+      await tx.auditLog.create({ data: { action: 'PROVIDER_ASSIGNMENT_CANCELLED', entityType: 'PROVIDER_ASSIGNMENT', entityId: assignmentId, userId, workspaceId: updated.workspaceId } });
+      return updated;
+    });
+  }
+
+  private async authorizeReviewer(workspaceId: string, userId: string, isPlatformAdmin: boolean) {
+    const workspace = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { id: true, status: true } });
+    if (!workspace || workspace.status !== WorkspaceStatus.ACTIVE) throw new NotFoundException('Active workspace not found');
+    if (isPlatformAdmin) return workspace;
+    const membership = await this.prisma.membership.findUnique({ where: { userId_workspaceId: { userId, workspaceId } }, include: { role: { include: { permissions: true } } } });
+    if (!membership || membership.status !== 'ACTIVE' || (membership.role.name !== 'OWNER' && !membership.role.permissions.some(p => p.code === REVIEW_PERMISSION))) throw new ForbiddenException('Only the workspace OWNER or a member with provider_assignments:review may review provider requests');
+    return workspace;
+  }
+
+  async listWorkspaceRequests(workspaceId: string, userId: string, isPlatformAdmin: boolean) {
+    await this.authorizeReviewer(workspaceId, userId, isPlatformAdmin);
+    return this.prisma.providerAssignment.findMany({ where: { workspaceId, status: ProviderAssignmentStatus.PENDING }, include: { providerProfile: { select: { id: true, displayName: true, companyName: true, contactName: true, phone: true, serviceCategories: true, description: true } } }, orderBy: { createdAt: 'asc' } });
+  }
+
+  async decide(workspaceId: string, assignmentId: string, userId: string, decision: 'APPROVED' | 'REJECTED' | 'REVOKED', dto: ProviderAssignmentDecisionDto, isPlatformAdmin: boolean) {
+    await this.authorizeReviewer(workspaceId, userId, isPlatformAdmin);
+    if (decision === 'REJECTED' && !dto.rejectionReason?.trim()) throw new BadRequestException('A rejection reason is required');
+    const result = await this.prisma.$transaction(async tx => {
+      const assignment = await tx.providerAssignment.findFirst({ where: { id: assignmentId, workspaceId }, include: { providerProfile: { include: { user: { select: { id: true, isActive: true } } } }, workspace: { select: { status: true, allowProviderAssignments: true } } } });
+      if (!assignment) throw new NotFoundException('Assignment not found');
+      if (assignment.providerProfile.user.id === userId) throw new ForbiddenException('Providers cannot review their own assignment requests');
+      if (decision === 'APPROVED' && (assignment.workspace.status !== WorkspaceStatus.ACTIVE || !assignment.workspace.allowProviderAssignments || !assignment.providerProfile.isActive || !assignment.providerProfile.user.isActive)) throw new BadRequestException('Workspace and provider profile must be active and accepting assignments');
+      if (decision === 'REVOKED' && !isPlatformAdmin) {
+        const membership = await tx.membership.findUnique({ where: { userId_workspaceId: { userId, workspaceId } }, include: { role: true } });
+        if (!membership || membership.status !== 'ACTIVE' || membership.role.name !== 'OWNER') throw new ForbiddenException('Only the workspace OWNER may revoke an approved assignment');
+      }
+      const expected = decision === 'REVOKED' ? ProviderAssignmentStatus.APPROVED : ProviderAssignmentStatus.PENDING;
+      const changed = await tx.providerAssignment.updateMany({ where: { id: assignmentId, workspaceId, status: expected }, data: { status: decision, reviewerId: userId, reviewedAt: new Date(), ...(decision === 'REJECTED' ? { rejectionReason: dto.rejectionReason!.trim() } : {}), ...(decision === 'REVOKED' ? { revokedAt: new Date() } : {}) } });
+      if (!changed.count) throw new ConflictException('Assignment status changed; refresh and try again');
+      const updated = await tx.providerAssignment.findUniqueOrThrow({ where: { id: assignmentId } });
+      await tx.providerAssignmentEvent.create({ data: { assignmentId, actorId: userId, status: decision, reason: decision === 'REJECTED' ? dto.rejectionReason!.trim() : null } });
+      await tx.auditLog.create({ data: { action: `PROVIDER_ASSIGNMENT_${decision}`, entityType: 'PROVIDER_ASSIGNMENT', entityId: assignmentId, userId, workspaceId } });
+      const messages = { APPROVED: 'Your provider assignment request was approved.', REJECTED: 'Your provider assignment request was rejected.', REVOKED: 'Your provider assignment was revoked.' };
+      await this.notifications.createNotificationInTransaction(tx, assignment.providerProfile.user.id, `Provider assignment ${decision.toLowerCase()}`, messages[decision], `PROVIDER_ASSIGNMENT_${decision}`, workspaceId);
+      return updated;
+    });
+    return result;
+  }
+
+  private async assertActiveAssignment(tx: Prisma.TransactionClient, userId: string, assignmentId: string) {
+    const assignment = await tx.providerAssignment.findFirst({ where: { id: assignmentId, status: ProviderAssignmentStatus.APPROVED, workspace: { status: WorkspaceStatus.ACTIVE }, providerProfile: { userId, isActive: true, user: { isActive: true } } } });
+    if (!assignment) throw new ForbiddenException('An active approved provider assignment is required');
+    return assignment;
+  }
+
+  async operations(userId: string, assignmentId: string) {
+    return this.prisma.$transaction(async tx => {
+      const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
+      return tx.intervention.findMany({ where: { maintenanceRequest: { buildingId: assignment.workspaceId }, serviceProvider: { userId } }, select: { id: true, instructions: true, plannedDate: true, status: true, progress: true, completedAt: true, maintenanceRequest: { select: { id: true, title: true, description: true, category: true, priority: true, status: true } } }, orderBy: { plannedDate: 'desc' } });
+    });
+  }
+
+  async updateOperation(userId: string, assignmentId: string, interventionId: string, dto: { status?: string; progress?: number; instructions?: string }) {
+    return this.prisma.$transaction(async tx => {
+      const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
+      const intervention = await tx.intervention.findFirst({ where: { id: interventionId, maintenanceRequest: { buildingId: assignment.workspaceId }, serviceProvider: { userId } } });
+      if (!intervention) throw new NotFoundException('Assigned intervention not found');
+      const complete = dto.status === 'COMPLETED' || dto.progress === 100;
+      const updated = await tx.intervention.update({ where: { id: interventionId }, data: { ...(dto.status ? { status: complete ? 'COMPLETED' : dto.status } : {}), ...(dto.progress !== undefined ? { progress: complete ? 100 : dto.progress } : {}), ...(dto.instructions ? { instructions: dto.instructions.trim() } : {}), ...(complete ? { completedAt: new Date() } : {}) }, select: { id: true, instructions: true, plannedDate: true, status: true, progress: true, completedAt: true, maintenanceRequestId: true } });
+      if (complete) await tx.maintenanceRequest.update({ where: { id: intervention.maintenanceRequestId }, data: { status: 'COMPLETED' } });
+      else if (dto.status === 'IN_PROGRESS' || (dto.progress !== undefined && dto.progress > 0)) await tx.maintenanceRequest.update({ where: { id: intervention.maintenanceRequestId }, data: { status: 'IN_PROGRESS' } });
+      await tx.auditLog.create({ data: { action: 'PROVIDER_INTERVENTION_UPDATED', entityType: 'INTERVENTION', entityId: interventionId, userId, workspaceId: assignment.workspaceId } });
+      return updated;
+    });
+  }
+}

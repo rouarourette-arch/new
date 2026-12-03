@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   FileSpreadsheet,
   Download,
@@ -23,47 +23,27 @@ import { useData } from '../../contexts/DataContext';
 import { buildingsService } from '../../services/buildingsService';
 
 export const BuildingsReportsPage: React.FC = () => {
-  const { activeWorkspace, buildingExpenses, contributions, payments } = useData();
+  const { activeWorkspace } = useData();
   const [reportData, setReportData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
   const fetchReport = async () => {
+    const request = ++requestId.current;
+    const workspaceId = activeWorkspace.id;
     setLoading(true);
+    setError(null);
     try {
-      const data = await buildingsService.getFinancialReport(activeWorkspace.id);
-      setReportData(data);
-    } catch {
-      // Fallback calculation from local data
-      const totalExpenses = buildingExpenses.reduce((acc, e) => acc + e.amount, 0);
-      const totalBilled = contributions.reduce((acc, c) => acc + c.totalDue, 0);
-      const totalCollected = payments.reduce((acc, p) => acc + p.amount, 0);
-      const outstandingBalance = Math.max(0, totalBilled - totalCollected);
-      const collectionRate = totalBilled > 0 ? (totalCollected / totalBilled) * 100 : 100;
-
-      setReportData({
-        totalExpenses,
-        totalBilled,
-        totalCollected,
-        outstandingBalance,
-        collectionRate,
-        categoryBreakdown: [
-          { category: 'Elevator Maintenance', total: totalExpenses * 0.4 },
-          { category: 'Facility Cleaning', total: totalExpenses * 0.25 },
-          { category: 'Common Electricity', total: totalExpenses * 0.2 },
-          { category: 'Security & Surveillance', total: totalExpenses * 0.15 },
-        ],
-        unitBalances: contributions.map((c) => ({
-          unitId: c.id,
-          unitNumber: c.unitNumber,
-          totalDue: c.totalDue,
-          totalPaid: c.status === 'RECORDED_PAID' ? c.totalDue : 0,
-          balance: c.status === 'RECORDED_PAID' ? 0 : c.totalDue,
-          status: c.status === 'RECORDED_PAID' ? 'SETTLED' : 'PENDING',
-        })),
-        recentPayments: payments.slice(0, 5),
-      });
+      const data = await buildingsService.getFinancialReport(workspaceId);
+      if (request === requestId.current) setReportData(data);
+    } catch (err) {
+      if (request === requestId.current) {
+        setReportData(null);
+        setError(err instanceof Error ? err.message : 'Financial report could not be loaded.');
+      }
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   };
 
@@ -72,22 +52,17 @@ export const BuildingsReportsPage: React.FC = () => {
   }, [activeWorkspace.id]);
 
   const handleExportCSV = () => {
-    const unitList = reportData?.unitBalances || contributions.map((c) => ({
-      unitNumber: c.unitNumber,
-      totalDue: c.totalDue,
-      totalPaid: c.status === 'RECORDED_PAID' ? c.totalDue : 0,
-      balance: c.status === 'RECORDED_PAID' ? 0 : c.totalDue,
-      status: c.status === 'RECORDED_PAID' ? 'SETTLED' : 'PENDING',
-    }));
+    if (!reportData) return;
+    const unitList = reportData.unitBalances || [];
 
     const rows = [
       ['"Unit Number"', '"Total Assessed Due ($)"', '"Total Paid ($)"', '"Balance ($)"', '"Status"'],
       ...unitList.map((u: any) => [
         `"Unit ${u.unitNumber ?? u.number ?? 'N/A'}"`,
-        Number(u.totalDue ?? u.totalBilled ?? 0).toFixed(2),
-        Number(u.totalPaid ?? 0).toFixed(2),
-        Number(u.balance ?? u.totalOutstanding ?? 0).toFixed(2),
-        `"${u.status || (Number(u.balance ?? u.totalOutstanding ?? 0) <= 0 ? 'SETTLED' : 'PENDING')}"`,
+        Number(u.totalDue).toFixed(2),
+        Number(u.totalPaid).toFixed(2),
+        Number(u.balance).toFixed(2),
+        `"${u.status}"`,
       ]),
     ];
     const csvContent =
@@ -100,11 +75,14 @@ export const BuildingsReportsPage: React.FC = () => {
     document.body.removeChild(link);
   };
 
-  const totalExpenses = Number(reportData?.totalExpenses ?? buildingExpenses.reduce((a, b) => a + Number(b.amount || 0), 0)) || 0;
-  const totalBilled = Number(reportData?.totalBilled ?? contributions.reduce((a, b) => a + Number(b.totalDue || 0), 0)) || 0;
-  const totalCollected = Number(reportData?.totalCollected ?? payments.reduce((a, b) => a + Number(b.amount || 0), 0)) || 0;
-  const outstandingBalance = Number(reportData?.totalOutstanding ?? reportData?.outstandingBalance ?? Math.max(0, totalBilled - totalCollected)) || 0;
-  const collectionRate = Number(reportData?.collectionRate ?? (totalBilled > 0 ? (totalCollected / totalBilled) * 100 : 100)) || 0;
+  if (loading) return <Card className="text-sm text-[#78847C] dark:text-[#B1BDB4]">Loading report from the Nestora backend…</Card>;
+  if (error || !reportData) return <Card className="space-y-3 border border-red-200 dark:border-red-800"><p role="alert" className="text-sm text-red-700 dark:text-red-300">Financial report unavailable{error ? `: ${error}` : '.'}</p><Button variant="outline" onClick={fetchReport}>Retry</Button></Card>;
+
+  const totalExpenses = Number(reportData.totalExpenses);
+  const totalBilled = Number(reportData.totalBilled);
+  const totalCollected = Number(reportData.totalCollected);
+  const outstandingBalance = Number(reportData.totalOutstanding);
+  const collectionRate = Number(reportData.collectionRate);
 
   const categoryBreakdown = reportData?.categoryBreakdown || [];
   const unitBalances = reportData?.unitBalances || [];
@@ -137,6 +115,7 @@ export const BuildingsReportsPage: React.FC = () => {
           </Button>
         </div>
       </div>
+
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">

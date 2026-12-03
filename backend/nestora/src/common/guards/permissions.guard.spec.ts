@@ -1,122 +1,239 @@
-import { PermissionsGuard } from './permissions.guard.js';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
 
-describe('PermissionsGuard', () => {
-  let guard: PermissionsGuard;
-  let mockReflector: Reflector;
-  let mockPrisma: any;
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { WorkspaceGuard } from './workspace.guard.js';
+
+describe('WorkspaceGuard', () => {
+  let guard: WorkspaceGuard;
+  let prisma: {
+    workspace: {
+      findUnique: ReturnType<typeof vi.fn>;
+    };
+    workspaceMember: {
+      findUnique: ReturnType<typeof vi.fn>;
+    };
+  };
+
+  const createMockContext = (request: any) =>
+    ({
+      switchToHttp: () => ({
+        getRequest: () => request,
+      }),
+    }) as any;
 
   beforeEach(() => {
-    mockReflector = {
-      getAllAndOverride: vi.fn(),
-    } as any;
-
-    mockPrisma = {
-      membership: {
+    prisma = {
+      workspace: {
+        findUnique: vi.fn(),
+      },
+      workspaceMember: {
         findUnique: vi.fn(),
       },
     };
 
-    guard = new PermissionsGuard(mockReflector, mockPrisma);
+    guard = new WorkspaceGuard(prisma as any);
   });
 
-  const createMockContext = (req: any) =>
-    ({
-      getHandler: () => ({}),
-      getClass: () => ({}),
-      switchToHttp: () => ({
-        getRequest: () => req,
-      }),
-    }) as any;
+  it('allows Platform Admins and attaches wildcard permissions', async () => {
+    const workspace = {
+      id: 'ws-1',
+      name: 'Nestora Workspace',
+      status: 'ACTIVE',
+    };
 
-  it('allows access when no permissions are required', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue(undefined);
+    prisma.workspace.findUnique.mockResolvedValue(workspace);
 
-    const ctx = createMockContext({});
-    const result = await guard.canActivate(ctx);
+    const request: any = {
+      user: {
+        id: 'admin-1',
+        isPlatformAdmin: true,
+      },
+      params: {
+        workspaceId: 'ws-1',
+      },
+      headers: {},
+    };
+
+    const result = await guard.canActivate(createMockContext(request));
+
     expect(result).toBe(true);
-  });
-
-  it('throws UnauthorizedException when user is not present', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue(['workspace:edit']);
-
-    const ctx = createMockContext({ user: null });
-    await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
-  });
-
-  it('allows Platform Admins unconditionally', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue(['workspace:edit']);
-
-    const ctx = createMockContext({
-      user: { id: 'admin-1', isPlatformAdmin: true },
+    expect(prisma.workspace.findUnique).toHaveBeenCalledWith({
+      where: { id: 'ws-1' },
+      include: {
+        building: true,
+        household: true,
+      },
     });
-    const result = await guard.canActivate(ctx);
-    expect(result).toBe(true);
+    expect(request.workspace).toEqual(workspace);
+    expect(request.workspaceMembership).toBeNull();
+    expect(request.workspaceRole).toBe('PLATFORM_ADMIN');
+    expect(request.workspacePermissions).toEqual(['*']);
   });
 
-  it('allows user with matching permissions already on request', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue([
-      'workspace:view',
-      'workspace:edit',
-    ]);
+  it('throws NotFoundException for Platform Admin if workspace does not exist', async () => {
+    prisma.workspace.findUnique.mockResolvedValue(null);
 
-    const ctx = createMockContext({
-      user: { id: 'user-1', isPlatformAdmin: false },
-      workspacePermissions: ['workspace:view', 'workspace:edit', 'members:view'],
-    });
+    const request: any = {
+      user: {
+        id: 'admin-1',
+        isPlatformAdmin: true,
+      },
+      params: {
+        workspaceId: 'non-existent',
+      },
+      headers: {},
+    };
 
-    const result = await guard.canActivate(ctx);
-    expect(result).toBe(true);
+    await expect(
+      guard.canActivate(createMockContext(request)),
+    ).rejects.toThrow(NotFoundException);
   });
 
-  it('allows user with wildcard permission (*)', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue(['any:permission']);
+  it('throws UnauthorizedException if user is missing', async () => {
+    const request: any = {
+      params: {
+        workspaceId: 'ws-1',
+      },
+      headers: {},
+    };
 
-    const ctx = createMockContext({
-      user: { id: 'user-1', isPlatformAdmin: false },
-      workspacePermissions: ['*'],
-    });
-
-    const result = await guard.canActivate(ctx);
-    expect(result).toBe(true);
+    await expect(
+      guard.canActivate(createMockContext(request)),
+    ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('throws ForbiddenException when user is missing required permissions', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue([
-      'workspace:edit',
-      'roles:customize',
-    ]);
+  it('throws BadRequestException if workspace ID is missing', async () => {
+    const request: any = {
+      user: {
+        id: 'user-1',
+        isPlatformAdmin: false,
+      },
+      params: {},
+      headers: {},
+      body: {},
+      query: {},
+    };
 
-    const ctx = createMockContext({
-      user: { id: 'user-1', isPlatformAdmin: false },
-      workspacePermissions: ['workspace:edit'], // lacks roles:customize
-    });
-
-    await expect(guard.canActivate(ctx)).rejects.toThrow(ForbiddenException);
+    await expect(
+      guard.canActivate(createMockContext(request)),
+    ).rejects.toThrow(BadRequestException);
   });
 
-  it('resolves permissions from database when not already present on request', async () => {
-    vi.mocked(mockReflector.getAllAndOverride).mockReturnValue(['members:invite']);
+  it('resolves workspace ID from x-workspace-id header', async () => {
+    const workspace = {
+      id: 'ws-1',
+      name: 'Nestora Workspace',
+      status: 'ACTIVE',
+    };
 
-    mockPrisma.membership.findUnique.mockResolvedValue({
+    const membership = {
+      id: 'membership-1',
       status: 'ACTIVE',
       role: {
-        name: 'MANAGER',
-        permissions: [{ code: 'members:invite' }, { code: 'members:view' }],
+        name: 'OWNER',
+        permissions: [{ name: 'workspace.read' }],
+      },
+      workspace,
+    };
+
+    prisma.workspaceMember.findUnique.mockResolvedValue(membership);
+
+    const request: any = {
+      user: {
+        id: 'user-1',
+        isPlatformAdmin: false,
+      },
+      params: {},
+      headers: {
+        'x-workspace-id': 'ws-1',
+      },
+      body: {},
+      query: {},
+    };
+
+    const result = await guard.canActivate(createMockContext(request));
+
+    expect(result).toBe(true);
+    expect(prisma.workspaceMember.findUnique).toHaveBeenCalledWith({
+      where: {
+        userId_workspaceId: {
+          userId: 'user-1',
+          workspaceId: 'ws-1',
+        },
+      },
+      include: {
+        workspace: {
+          include: {
+            building: true,
+            household: true,
+          },
+        },
+        role: {
+          include: {
+            permissions: true,
+          },
+        },
+      },
+    });
+    expect(request.workspace).toEqual(workspace);
+    expect(request.workspaceMembership).toEqual(membership);
+    expect(request.workspaceRole).toBe('OWNER');
+    expect(request.workspacePermissions).toEqual(['workspace.read']);
+  });
+
+  it('throws ForbiddenException if membership does not exist', async () => {
+    prisma.workspaceMember.findUnique.mockResolvedValue(null);
+
+    const request: any = {
+      user: {
+        id: 'user-1',
+        isPlatformAdmin: false,
+      },
+      params: {
+        workspaceId: 'ws-1',
+      },
+      headers: {},
+      body: {},
+      query: {},
+    };
+
+    await expect(
+      guard.canActivate(createMockContext(request)),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('throws ForbiddenException if membership is not active', async () => {
+    prisma.workspaceMember.findUnique.mockResolvedValue({
+      id: 'membership-1',
+      status: 'SUSPENDED',
+      role: {
+        name: 'OWNER',
+        permissions: [{ name: 'workspace.read' }],
+      },
+      workspace: {
+        id: 'ws-1',
       },
     });
 
-    const req: any = {
-      user: { id: 'user-1', isPlatformAdmin: false },
-      params: { workspaceId: 'ws-1' },
+    const request: any = {
+      user: {
+        id: 'user-1',
+        isPlatformAdmin: false,
+      },
+      params: {
+        workspaceId: 'ws-1',
+      },
       headers: {},
+      body: {},
+      query: {},
     };
-    const ctx = createMockContext(req);
 
-    const result = await guard.canActivate(ctx);
-    expect(result).toBe(true);
-    expect(req.workspacePermissions).toContain('members:invite');
+    await expect(
+      guard.canActivate(createMockContext(request)),
+    ).rejects.toThrow(ForbiddenException);
   });
 });
-

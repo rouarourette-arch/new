@@ -3,15 +3,34 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
 import { QueryNotificationsDto, UpdateNotificationPreferencesDto } from './dto/notifications.dto.js';
 
 @Injectable()
 export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * Create an in-app notification and verify user notification preferences
-   */
+  async createNotificationInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    title: string,
+    message: string,
+    type: string,
+    workspaceId?: string,
+  ) {
+    return tx.notification.create({
+      data: {
+        userId,
+        title: title.trim(),
+        message: message.trim(),
+        type: type.trim().toUpperCase(),
+        workspaceId: workspaceId || null,
+        isRead: false,
+      },
+    });
+  }
+
+  /** Persist an in-app notification. Email and push dispatch are not implemented. */
   async createNotification(
     userId: string,
     title: string,
@@ -19,15 +38,6 @@ export class NotificationsService {
     type: string,
     workspaceId?: string,
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { accountSettings: true },
-    });
-
-    if (!user) {
-      throw new NotFoundException(`Recipient user ${userId} not found`);
-    }
-
     const notification = await this.prisma.notification.create({
       data: {
         userId,
@@ -39,19 +49,7 @@ export class NotificationsService {
       },
     });
 
-    // Check delivery preferences (simulated dispatch log)
-    const settings = user.accountSettings;
-    const emailEnabled = settings?.emailNotifications ?? true;
-    const pushEnabled = settings?.pushNotifications ?? true;
-
-    return {
-      notification,
-      dispatchedChannels: {
-        inApp: true,
-        email: emailEnabled,
-        push: pushEnabled,
-      },
-    };
+    return { notification };
   }
 
   /**

@@ -1,261 +1,184 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import {
-  Building2,
-  Home,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  ArrowRight,
-  ShieldCheck,
-  AlertCircle,
-  Loader2,
-} from 'lucide-react';
-import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams, Link } from 'react-router-dom';
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, Home, Loader2, LogOut, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
-import { workspaceService } from '../../services/workspaceService';
+import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
+import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
+import { workspaceService, type BackendInvitationResponse } from '../../services/workspaceService';
+import { invitationEmailMatches } from '../../services/invitationFlow';
+import { refreshAndSelectWorkspace } from '../../services/workspaceActivationFlow';
+
+type WorkspaceDestination = { id: string; type: 'BUILDING' | 'LIVING' };
 
 export const InvitationAcceptancePage: React.FC = () => {
-  const { token } = useParams<{ token: string }>();
+  const { token = '' } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const { isAuthenticated, refreshWorkspaces, switchWorkspace } = useData();
-
-  const [loading, setLoading] = useState(true);
-  const [invitation, setInvitation] = useState<any>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
+  const { isAuthenticated, isInitializing, currentUser, logout } = useAuth();
+  const { refreshWorkspaces, switchWorkspace } = useData();
+  const [invitation, setInvitation] = useState<BackendInvitationResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [isActing, setIsActing] = useState(false);
+  const [isContinuing, setIsContinuing] = useState(false);
+  const [completionContext, setCompletionContext] = useState<WorkspaceDestination | null>(null);
+  const [continuationError, setContinuationError] = useState<string | null>(null);
+  const actionLock = useRef(false);
 
-  useEffect(() => {
-    if (!token) {
-      setError('Invalid or missing invitation token.');
-      setLoading(false);
-      return;
+  const loadInvitation = useCallback(async () => {
+    setIsLoading(true);
+    setPreviewError(null);
+    setActionError(null);
+    try {
+      if (!token) throw new Error('Invitation link is missing its token.');
+      const result = await workspaceService.getInvitationByToken(token);
+      setInvitation(result);
+      if (result.status === 'ACCEPTED') {
+        setActionSuccess('This invitation has already been accepted.');
+        setCompletionContext({ id: result.workspace.id, type: result.workspace.workspaceType });
+      } else if (result.status === 'REJECTED') {
+        setActionSuccess('This invitation has already been declined.');
+      } else if (result.status === 'REVOKED') {
+        setActionSuccess('This invitation has been revoked and can no longer be used.');
+      } else if (result.status === 'EXPIRED') {
+        setActionSuccess('This invitation has expired. Please request a new invitation from the workspace administrator.');
+      } else {
+        setActionSuccess(null);
+        setCompletionContext(null);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Invitation details could not be loaded.';
+      setPreviewError(message.toLowerCase().includes('expired')
+        ? 'This invitation has expired. Please request a new invitation from the workspace administrator.'
+        : message.toLowerCase().includes('not found')
+          ? 'This invitation link is invalid or is no longer available.'
+          : message);
+      setInvitation(null);
+    } finally {
+      setIsLoading(false);
     }
-
-    workspaceService
-      .getInvitationByToken(token)
-      .then((inv) => {
-        setInvitation(inv);
-        if (inv.status === 'EXPIRED') {
-          setError('This invitation has expired. Please request a new invitation from the workspace owner.');
-        } else if (inv.status === 'REVOKED') {
-          setError('This invitation has been revoked by the workspace administrator.');
-        } else if (inv.status === 'ACCEPTED') {
-          setActionSuccess('This invitation has already been accepted.');
-        }
-      })
-      .catch((err) => {
-        setError(err.message || 'Invitation not found or no longer valid.');
-      })
-      .finally(() => setLoading(false));
   }, [token]);
 
-  const handleAccept = async () => {
-    if (!token) return;
-    setActionLoading(true);
-    setError(null);
+  useEffect(() => { void loadInvitation(); }, [loadInvitation]);
 
+  const isEmailMatching = invitationEmailMatches(currentUser?.email, invitation?.email);
+  const isBuilding = invitation?.workspace.workspaceType === 'BUILDING';
+  const isPending = invitation?.status === 'PENDING';
+  const canAccept = Boolean(isAuthenticated && isEmailMatching && isPending && !previewError && !actionSuccess);
+  const canContinue = Boolean(isAuthenticated && isEmailMatching && completionContext);
+
+  const continueToWorkspace = async (destination = completionContext) => {
+    if (!destination || isContinuing) return;
+    setIsContinuing(true);
+    setContinuationError(null);
     try {
-      const res = await workspaceService.acceptInvitation(token);
-      setActionSuccess('Invitation accepted! Welcome to the workspace.');
-
-      // Refresh workspaces to load new membership
-      const list = await refreshWorkspaces();
-      const targetWsId = invitation?.workspaceId || res?.workspaceId;
-
-      if (targetWsId) {
-        switchWorkspace(targetWsId);
-        const isBuilding = invitation?.workspace?.building || invitation?.workspace?.type === 'BUILDING';
-        setTimeout(() => {
-          navigate(isBuilding ? '/buildings' : '/living', { replace: true });
-        }, 1200);
-      } else {
-        setTimeout(() => {
-          navigate('/', { replace: true });
-        }, 1200);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to accept invitation. Please try again.');
+      const workspace = await refreshAndSelectWorkspace(destination.id, destination.type, {
+        refresh: refreshWorkspaces,
+        select: switchWorkspace,
+      });
+      navigate(workspace.type === 'BUILDING' ? '/app/buildings' : '/app/living', { replace: true });
+    } catch (error) {
+      setContinuationError(error instanceof Error ? error.message : 'Workspace access could not be refreshed. Try again.');
     } finally {
-      setActionLoading(false);
+      setIsContinuing(false);
+    }
+  };
+
+  const handleAccept = async () => {
+    if (!token || !canAccept || actionLock.current) return;
+    actionLock.current = true;
+    setIsActing(true);
+    setActionError(null);
+    setContinuationError(null);
+    try {
+      const response = await workspaceService.acceptInvitation(token);
+      const destination = { id: response.workspaceId, type: response.workspaceType } as const;
+      setInvitation((current) => current ? { ...current, status: 'ACCEPTED' } : current);
+      setCompletionContext(destination);
+      setActionSuccess('Invitation accepted. Your workspace membership is active.');
+      await continueToWorkspace(destination);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Invitation could not be accepted.');
+      if ((error as { statusCode?: number })?.statusCode === 409 || (error as { statusCode?: number })?.statusCode === 400) {
+        await loadInvitation();
+      }
+    } finally {
+      actionLock.current = false;
+      setIsActing(false);
     }
   };
 
   const handleReject = async () => {
-    if (!token) return;
-    setActionLoading(true);
-    setError(null);
-
+    if (!token || !isPending || actionLock.current) return;
+    actionLock.current = true;
+    setIsActing(true);
+    setActionError(null);
     try {
       await workspaceService.rejectInvitation(token);
+      setInvitation((current) => current ? { ...current, status: 'REJECTED' } : current);
       setActionSuccess('Invitation declined.');
-      setTimeout(() => {
-        navigate('/', { replace: true });
-      }, 1500);
-    } catch (err: any) {
-      setError(err.message || 'Failed to decline invitation.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Invitation could not be declined.');
+      if ((error as { statusCode?: number })?.statusCode === 409 || (error as { statusCode?: number })?.statusCode === 400) await loadInvitation();
     } finally {
-      setActionLoading(false);
+      actionLock.current = false;
+      setIsActing(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F3F5F2] dark:bg-[#18231E] p-4">
-        <div className="flex flex-col items-center gap-3 text-[#202B25] dark:text-[#F1F4F0]">
-          <Loader2 className="w-8 h-8 animate-spin text-[#234B3A] dark:text-[#8FAF9A]" />
-          <p className="text-sm font-medium">Verifying invitation credentials...</p>
-        </div>
-      </div>
-    );
+  const handleSwitchAccount = async () => {
+    if (isActing) return;
+    setIsActing(true);
+    try {
+      await logout();
+      navigate(`/auth/login?redirect=${encodeURIComponent(`/invitations/${encodeURIComponent(token)}`)}`, { replace: true });
+    } finally {
+      setIsActing(false);
+    }
+  };
+
+  if (isLoading || isInitializing) {
+    return <div className="min-h-screen flex items-center justify-center bg-[#F3F5F2] p-4 dark:bg-[#18231E]"><div role="status" className="flex flex-col items-center gap-3 text-[#202B25] dark:text-[#F1F4F0]"><Loader2 className="h-8 w-8 animate-spin text-[#234B3A] dark:text-[#8FAF9A]" /><p className="text-sm font-medium">Verifying invitation…</p></div></div>;
   }
 
-  const isBuilding =
-    invitation?.workspace?.building ||
-    invitation?.workspace?.type === 'BUILDING';
-
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F3F5F2] dark:bg-[#18231E] p-4">
-      <Card className="w-full max-w-lg p-6 sm:p-8 space-y-6 shadow-xl border border-[#E3EAE4] dark:border-[#354A3D]">
-        {/* Header Icon */}
-        <div className="text-center space-y-2">
-          <div className="w-16 h-16 rounded-3xl bg-[#E7EFE8] dark:bg-[#202E27] text-[#234B3A] dark:text-[#8FAF9A] mx-auto flex items-center justify-center shadow-inner">
-            {isBuilding ? (
-              <Building2 className="w-8 h-8" />
-            ) : (
-              <Home className="w-8 h-8" />
-            )}
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#202B25] dark:text-[#F1F4F0]">
-            Workspace Invitation
-          </h1>
-          <p className="text-sm text-[#78847C] dark:text-[#B1BDB4]">
-            You have been invited to join a collaborative space on Nestora
-          </p>
+    <main className="min-h-screen flex items-center justify-center bg-[#F3F5F2] p-4 dark:bg-[#18231E]">
+      <Card className="w-full max-w-xl space-y-6 border border-[#E3EAE4] p-6 shadow-xl dark:border-[#354A3D] sm:p-8">
+        <header className="space-y-2 text-center">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-[#E7EFE8] text-[#234B3A] shadow-inner dark:bg-[#202E27] dark:text-[#8FAF9A]">{isBuilding ? <Building2 className="h-8 w-8" aria-hidden="true" /> : <Home className="h-8 w-8" aria-hidden="true" />}</div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#202B25] dark:text-[#F1F4F0]">Workspace Invitation</h1>
+          <p className="text-sm text-[#78847C] dark:text-[#B1BDB4]">Review the invitation details supplied by Nestora.</p>
+        </header>
+
+        {previewError && <div role="alert" className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><div className="space-y-3 text-sm"><p>{previewError}</p><Button variant="outline" size="sm" onClick={() => void loadInvitation()} icon={<RefreshCw className="h-4 w-4" />}>Retry preview</Button></div></div>}
+        {actionError && <div role="alert" className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><p className="text-sm">{actionError}</p></div>}
+        {actionSuccess && <div role="status" className="flex items-start gap-3 rounded-2xl border border-[#CFE0D1] bg-[#E7EFE8] p-4 text-[#234B3A] dark:border-[#466452] dark:bg-[#26372E] dark:text-[#B1C9B6]"><CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" /><p className="text-sm">{actionSuccess}</p></div>}
+
+        {isAuthenticated && invitation && isPending && !isEmailMatching && <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200"><Mail className="mt-0.5 h-5 w-5 shrink-0" /><div className="space-y-3 text-sm"><p>This invitation is for <strong>{invitation.email}</strong>. The signed-in account is <strong>{currentUser?.email}</strong>. Sign in with the invited email to continue.</p><Button variant="outline" size="sm" disabled={isActing} onClick={() => void handleSwitchAccount()} icon={<LogOut className="h-4 w-4" />}>Sign out and switch account</Button></div></div>}
+
+        {invitation && <section aria-label="Invitation details" className="space-y-4 rounded-2xl border border-[#E3EAE4] bg-[#F7F9F6] p-5 dark:border-[#354A3D] dark:bg-[#1D2A23]">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4]">Workspace</p><h2 className="mt-1 text-lg font-bold text-[#202B25] dark:text-[#F1F4F0]">{invitation.workspace.name}</h2></div><Badge variant={isBuilding ? 'primary' : 'success'}>{isBuilding ? 'Buildings' : 'Living'}</Badge></div>
+          <dl className="grid gap-4 border-t border-[#E3EAE4] pt-4 text-sm dark:border-[#354A3D] sm:grid-cols-2">
+            <div><dt className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Invited by</dt><dd className="mt-1 font-semibold text-[#202B25] dark:text-[#F1F4F0]">{invitation.invitedBy?.fullName || 'Not provided'}</dd></div>
+            <div><dt className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Invited role</dt><dd className="mt-1 font-semibold text-[#202B25] dark:text-[#F1F4F0]">{invitation.role.name.replace(/_/g, ' ')}</dd></div>
+            <div><dt className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Invited email</dt><dd className="mt-1 break-all font-semibold text-[#202B25] dark:text-[#F1F4F0]">{invitation.email}</dd></div>
+            <div><dt className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Valid until</dt><dd className="mt-1 font-semibold text-[#202B25] dark:text-[#F1F4F0]">{Number.isNaN(Date.parse(invitation.expiresAt)) ? 'Not provided' : new Date(invitation.expiresAt).toLocaleDateString()}</dd></div>
+          </dl>
+        </section>}
+
+        <div className="space-y-3">
+          {canAccept && <div className="flex flex-col gap-3 sm:flex-row"><Button className="flex-1 justify-center" disabled={isActing} isLoading={isActing} onClick={() => void handleAccept()} icon={<ShieldCheck className="h-4 w-4" />}>Accept and join</Button><Button className="sm:w-32" variant="outline" disabled={isActing} onClick={() => void handleReject()}>Decline</Button></div>}
+          {isPending && !canAccept && !isLoading && !previewError && <Button className="w-full justify-center" variant="outline" disabled={isActing} isLoading={isActing} onClick={() => void handleReject()}>Decline invitation</Button>}
+          {invitation?.status === 'PENDING' && !isAuthenticated && <div className="space-y-2"><Link to={`/auth/login?redirect=${encodeURIComponent(`/invitations/${encodeURIComponent(token)}`)}`} className="block"><Button className="w-full justify-center" icon={<ArrowRight className="h-4 w-4" />}>Sign in to accept</Button></Link><Link to={`/auth/register?redirect=${encodeURIComponent(`/invitations/${encodeURIComponent(token)}`)}&email=${encodeURIComponent(invitation.email)}`} className="block"><Button className="w-full justify-center" variant="outline">Create account with invited email</Button></Link></div>}
+          {canContinue && <div className="space-y-2"><Button className="w-full justify-center" disabled={isContinuing} isLoading={isContinuing} onClick={() => void continueToWorkspace()} icon={<ArrowRight className="h-4 w-4" />}>Continue to workspace</Button>{continuationError && <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"><p>{continuationError}</p><Button variant="outline" size="sm" disabled={isContinuing} onClick={() => void continueToWorkspace()}>Retry workspace access</Button></div>}</div>}
+          {invitation?.status === 'PENDING' && isAuthenticated && isEmailMatching && !canAccept && <p role="status" className="text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">Invitation actions are unavailable while the preview is in an error state.</p>}
         </div>
 
-        {/* Error Alert */}
-        {error && (
-          <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300">
-            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-            <div className="text-xs space-y-1">
-              <p className="font-semibold">Invitation Alert</p>
-              <p>{error}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Success Alert */}
-        {actionSuccess && (
-          <div className="flex items-start gap-3 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
-            <div className="text-xs space-y-1">
-              <p className="font-semibold">Status</p>
-              <p>{actionSuccess}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Workspace Summary Box */}
-        {invitation && (
-          <div className="rounded-2xl border border-[#E3EAE4] dark:border-[#354A3D] bg-[#F7F9F6] dark:bg-[#1D2A23] p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4] font-semibold">
-                  Workspace
-                </p>
-                <h3 className="text-lg font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                  {invitation.workspace?.name || 'Nestora Space'}
-                </h3>
-              </div>
-              <Badge variant={isBuilding ? 'primary' : 'success'} size="sm">
-                {isBuilding ? 'Building Property' : 'Shared Home'}
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E3EAE4] dark:border-[#354A3D] text-xs">
-              <div>
-                <span className="text-[#78847C] dark:text-[#B1BDB4]">Invited By:</span>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0] mt-0.5">
-                  {invitation.inviter?.fullName || 'Workspace Administrator'}
-                </p>
-              </div>
-              <div>
-                <span className="text-[#78847C] dark:text-[#B1BDB4]">Assigned Role:</span>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0] mt-0.5">
-                  {invitation.role?.name || (isBuilding ? 'RESIDENT' : 'ROOMMATE')}
-                </p>
-              </div>
-              <div>
-                <span className="text-[#78847C] dark:text-[#B1BDB4]">Invited Email:</span>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0] mt-0.5 truncate">
-                  {invitation.email}
-                </p>
-              </div>
-              <div>
-                <span className="text-[#78847C] dark:text-[#B1BDB4]">Valid Until:</span>
-                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0] mt-0.5">
-                  {invitation.expiresAt
-                    ? new Date(invitation.expiresAt).toLocaleDateString()
-                    : '7 days'}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Action Buttons */}
-        <div className="space-y-3 pt-2">
-          {isAuthenticated ? (
-            invitation?.status === 'PENDING' && !actionSuccess ? (
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Button
-                  variant="primary"
-                  className="flex-1 justify-center py-2.5"
-                  icon={actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  onClick={handleAccept}
-                  disabled={actionLoading}
-                >
-                  Accept & Join Workspace
-                </Button>
-                <Button
-                  variant="outline"
-                  className="sm:w-32 justify-center py-2.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                  onClick={handleReject}
-                  disabled={actionLoading}
-                >
-                  Decline
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="primary"
-                className="w-full justify-center py-2.5"
-                icon={<ArrowRight className="w-4 h-4" />}
-                onClick={() => navigate(isBuilding ? '/buildings' : '/living')}
-              >
-                Go to Workspace Dashboard
-              </Button>
-            )
-          ) : (
-            <div className="space-y-2">
-              <Link to={`/auth/login?redirect=/invitations/${token}`} className="w-full block">
-                <Button variant="primary" className="w-full justify-center py-2.5" icon={<ArrowRight className="w-4 h-4" />}>
-                  Sign In to Accept
-                </Button>
-              </Link>
-              <Link to={`/auth/register?redirect=/invitations/${token}`} className="w-full block">
-                <Button variant="outline" className="w-full justify-center py-2.5">
-                  Create New Account
-                </Button>
-              </Link>
-            </div>
-          )}
-        </div>
+        <div className="flex items-center justify-center gap-2 border-t border-[#E3EAE4] pt-4 text-xs text-[#78847C] dark:border-[#354A3D] dark:text-[#B1BDB4]"><ShieldCheck className="h-4 w-4 text-[#234B3A] dark:text-[#8FAF9A]" /><span>Nestora verifies invitation validity and account email before creating membership.</span></div>
       </Card>
-    </div>
+    </main>
   );
 };

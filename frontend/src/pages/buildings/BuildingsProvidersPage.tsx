@@ -5,7 +5,6 @@ import {
   Star,
   Phone,
   Mail,
-  ShieldCheck,
   CheckCircle2,
   Clock,
   DollarSign,
@@ -13,7 +12,6 @@ import {
   Edit,
   Trash2,
   Eye,
-  MapPin,
   AlertCircle,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
@@ -25,25 +23,22 @@ import { useData } from '../../contexts/DataContext';
 import { ServiceProvider } from '../../types';
 
 export const BuildingsProvidersPage: React.FC = () => {
-  const { providers, activeWorkspace, createServiceProvider, updateServiceProvider, deleteServiceProvider, currentUser } = useData();
+  const { providers, activeWorkspace, createServiceProvider, updateServiceProvider, deleteServiceProvider } = useData();
   const [searchTerm, setSearchTerm] = useState('');
   
   // Add Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('Plumbing & Pipes');
-  const [hourlyRate, setHourlyRate] = useState('75');
+  const [category, setCategory] = useState('');
   const [contactPerson, setContactPerson] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [location, setLocation] = useState('Metropolitan Area');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Edit Modal State
   const [editTarget, setEditTarget] = useState<ServiceProvider | null>(null);
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState('');
-  const [editHourlyRate, setEditHourlyRate] = useState('');
   const [editContactPerson, setEditContactPerson] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
@@ -56,7 +51,7 @@ export const BuildingsProvidersPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<ServiceProvider | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const isManager = currentUser.role === 'WORKSPACE_OWNER' || currentUser.role === 'WORKSPACE_MANAGER' || currentUser.role === 'PLATFORM_ADMIN';
+  const canManageProviders = activeWorkspace?.permissions?.includes('workspace:edit') === true;
 
   const filtered = providers.filter((p) => {
     return (
@@ -74,7 +69,6 @@ export const BuildingsProvidersPage: React.FC = () => {
       await createServiceProvider({
         name,
         category,
-        hourlyRate: parseFloat(hourlyRate) || 75,
         contactPerson,
         phone,
         email,
@@ -84,7 +78,7 @@ export const BuildingsProvidersPage: React.FC = () => {
       setContactPerson('');
       setPhone('');
       setEmail('');
-      setHourlyRate('75');
+      setCategory('');
     } catch (err: any) {
       alert(err.message || 'Failed to add service provider');
     } finally {
@@ -95,8 +89,7 @@ export const BuildingsProvidersPage: React.FC = () => {
   const openEditModal = (p: ServiceProvider) => {
     setEditTarget(p);
     setEditName(p.name);
-    setEditCategory(p.category);
-    setEditHourlyRate(p.hourlyRate.toString());
+    setEditCategory(p.category ?? '');
     setEditContactPerson(p.contactPerson);
     setEditPhone(p.phone);
     setEditEmail(p.email);
@@ -110,7 +103,6 @@ export const BuildingsProvidersPage: React.FC = () => {
       await updateServiceProvider(editTarget.id, {
         name: editName,
         category: editCategory,
-        hourlyRate: parseFloat(editHourlyRate) || editTarget.hourlyRate,
         contactPerson: editContactPerson,
         phone: editPhone,
         email: editEmail,
@@ -147,7 +139,7 @@ export const BuildingsProvidersPage: React.FC = () => {
             Contracted facility engineers, emergency trades, and SLA compliance records for {activeWorkspace.name}
           </p>
         </div>
-        {isManager && (
+        {canManageProviders && (
           <Button
             variant="primary"
             icon={<Plus className="w-4 h-4" />}
@@ -179,15 +171,15 @@ export const BuildingsProvidersPage: React.FC = () => {
                     {vendor.name}
                   </h3>
                   <Badge variant="primary" size="sm" className="mt-1">
-                    {vendor.category}
+                    {vendor.category ?? 'Category unavailable'}
                   </Badge>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 px-2.5 py-1 rounded-xl text-xs font-bold border border-amber-200/50">
                     <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                    <span>{vendor.rating.toFixed(1)}</span>
+                    <span>{vendor.rating == null ? 'Unavailable' : vendor.rating.toFixed(1)}</span>
                   </div>
-                  {isManager && (
+              {canManageProviders && (
                     <div className="flex items-center gap-1">
                       <Button
                         variant="ghost"
@@ -231,13 +223,13 @@ export const BuildingsProvidersPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <span>Contracted Hourly Rate:</span>
                   <span className="font-mono font-bold text-[#234B3A] dark:text-[#8FAF9A]">
-                    ${vendor.hourlyRate.toFixed(2)}/hr
+                    {vendor.hourlyRate == null ? 'Rate unavailable' : `$${vendor.hourlyRate.toFixed(2)}/hr`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Active Service Contracts:</span>
                   <span className="font-medium text-[#202B25] dark:text-[#F1F4F0]">
-                    {vendor.activeContracts} Building Portfolios
+                    {vendor.activeContracts == null ? 'Assignments unavailable' : `${vendor.activeContracts} assignments`}
                   </span>
                 </div>
               </div>
@@ -255,10 +247,7 @@ export const BuildingsProvidersPage: React.FC = () => {
             </div>
 
             <div className="pt-3 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center justify-between text-xs">
-              <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
-                <ShieldCheck className="w-4 h-4" />
-                Insurance & SLA Certified
-              </span>
+              <span className="text-[#78847C] dark:text-[#B1BDB4]">{vendor.complianceVerified == null ? 'Compliance unavailable' : vendor.complianceVerified ? 'Compliance verified' : 'Compliance not verified'}</span>
               <Badge
                 variant={
                   vendor.status === 'AVAILABLE'
@@ -269,7 +258,7 @@ export const BuildingsProvidersPage: React.FC = () => {
                 }
                 size="sm"
               >
-                {vendor.status}
+                {vendor.status ?? 'Status unavailable'}
               </Badge>
             </div>
           </Card>
@@ -280,8 +269,8 @@ export const BuildingsProvidersPage: React.FC = () => {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title="Add Certified Trade Provider"
-        description="Register a service contractor with validated commercial liability insurance"
+        title="Add Service Provider"
+        description="Add a provider contact to this workspace directory"
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4">
           <Input
@@ -301,6 +290,7 @@ export const BuildingsProvidersPage: React.FC = () => {
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full text-xs rounded-xl bg-white dark:bg-[#1D2A23] border border-[#E3EAE4] dark:border-[#354A3D] text-[#202B25] dark:text-[#F1F4F0] p-2.5 outline-none font-medium"
               >
+                <option value="">Unspecified</option>
                 <option value="HVAC & Heating">HVAC & Heating</option>
                 <option value="Plumbing & Pipes">Plumbing & Pipes</option>
                 <option value="Electrical">Electrical</option>
@@ -309,13 +299,6 @@ export const BuildingsProvidersPage: React.FC = () => {
                 <option value="Fire Safety">Fire Safety</option>
               </select>
             </div>
-            <Input
-              label="Hourly SLA Rate ($)"
-              type="number"
-              placeholder="150.00"
-              value={hourlyRate}
-              onChange={(e) => setHourlyRate(e.target.value)}
-            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Input
@@ -341,13 +324,6 @@ export const BuildingsProvidersPage: React.FC = () => {
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-          <Input
-            label="Service Region / Operating Base"
-            placeholder="e.g. Downtown & Central District"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-          />
-
           <div className="flex justify-end gap-3 pt-3">
             <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>
               Cancel
@@ -363,8 +339,8 @@ export const BuildingsProvidersPage: React.FC = () => {
       <Modal
         isOpen={!!editTarget}
         onClose={() => setEditTarget(null)}
-        title="Edit Certified Provider"
-        description="Update provider dispatch details, rates, and specialization"
+        title="Edit Service Provider"
+        description="Update provider contact information"
       >
         <form onSubmit={handleEditSubmit} className="space-y-4">
           <Input
@@ -391,12 +367,6 @@ export const BuildingsProvidersPage: React.FC = () => {
                 <option value="Fire Safety">Fire Safety</option>
               </select>
             </div>
-            <Input
-              label="Hourly SLA Rate ($)"
-              type="number"
-              value={editHourlyRate}
-              onChange={(e) => setEditHourlyRate(e.target.value)}
-            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Input
@@ -462,7 +432,7 @@ export const BuildingsProvidersPage: React.FC = () => {
               </div>
               <div className="p-3 rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] space-y-1">
                 <span className="text-[#78847C] dark:text-[#B1BDB4] block">Contracted Rate</span>
-                <span className="font-mono font-bold text-[#234B3A] dark:text-[#8FAF9A]">${viewTarget.hourlyRate.toFixed(2)}/hr</span>
+                <span className="font-mono font-bold text-[#234B3A] dark:text-[#8FAF9A]">{viewTarget.hourlyRate == null ? 'Unavailable' : `$${viewTarget.hourlyRate.toFixed(2)}/hr`}</span>
               </div>
               <div className="p-3 rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] space-y-1">
                 <span className="text-[#78847C] dark:text-[#B1BDB4] block">Phone Contact</span>
@@ -477,12 +447,10 @@ export const BuildingsProvidersPage: React.FC = () => {
             <div className="p-3 rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] text-xs space-y-1">
               <span className="text-[#78847C] dark:text-[#B1BDB4] block">Operating Scope & Compliance</span>
               <p className="text-[#202B25] dark:text-[#F1F4F0] flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Certified $2M Commercial General Liability Policy on file</span>
+                <span>Compliance information unavailable from the provider API.</span>
               </p>
               <p className="text-[#78847C] dark:text-[#B1BDB4] flex items-center gap-1.5 pt-1">
-                <MapPin className="w-3.5 h-3.5" />
-                <span>Assigned to {activeWorkspace.name} - 24/7 Priority Emergency SLA</span>
+                <span>Workspace directory entry: {activeWorkspace.name}</span>
               </p>
             </div>
 

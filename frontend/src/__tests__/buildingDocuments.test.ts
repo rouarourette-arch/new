@@ -22,7 +22,7 @@ describe('Buildings Documents Service', () => {
     expect(doc.fileType).toBe('PDF');
     expect(doc.uploadedBy).toBe('Jean Dupont');
     expect(doc.uploadDate).toBe('2026-11-01');
-    expect(doc.accessLevel).toBe('ALL_RESIDENTS');
+    expect(doc.accessLevel).toBeNull();
   });
 
   it('generates correct backend download URL', () => {

@@ -20,9 +20,10 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { LivingRule } from '../../types';
+import { hasWorkspacePermission } from '../../services/workspaceNavigation';
 
 export const LivingRulesPage: React.FC = () => {
-  const { livingRules, addLivingRule, agreeToRule, deleteLivingRule, activeWorkspace } = useData();
+  const { livingRules, addLivingRule, updateLivingRule, agreeToRule, deleteLivingRule, activeWorkspace, workspaceResourceStates, isWorkspaceDataLoading, refreshLivingRules } = useData();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<LivingRule | null>(null);
 
@@ -30,8 +31,14 @@ export const LivingRulesPage: React.FC = () => {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<LivingRule['category']>('Shared Spaces');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [actingRuleId, setActingRuleId] = useState<string | null>(null);
+  const canViewRules = hasWorkspacePermission(activeWorkspace, 'workspace:view') || hasWorkspacePermission(activeWorkspace, '*');
+  const rulesResource = workspaceResourceStates.rules;
 
   const handleOpenAdd = () => {
+    setActionError(null);
     setEditingRule(null);
     setTitle('');
     setDescription('');
@@ -40,6 +47,7 @@ export const LivingRulesPage: React.FC = () => {
   };
 
   const handleOpenEdit = (rule: LivingRule) => {
+    setActionError(null);
     setEditingRule(rule);
     setTitle(rule.title);
     setDescription(rule.description);
@@ -49,29 +57,47 @@ export const LivingRulesPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !description) return;
-
-    if (editingRule) {
-      editingRule.title = title;
-      editingRule.description = description;
-      editingRule.category = category;
+    if (!title.trim() || !description.trim() || isSaving) return;
+    setIsSaving(true);
+    setActionError(null);
+    try {
+      if (editingRule) {
+        await updateLivingRule(editingRule.id, { title: title.trim(), description: description.trim(), category });
+      } else {
+        await addLivingRule({ title: title.trim(), description: description.trim(), category });
+      }
       setIsModalOpen(false);
-    } else {
-      await addLivingRule({
-        title,
-        description,
-        category,
-        totalMembers: 4,
-      });
-      setIsModalOpen(false);
+      setEditingRule(null);
+      setTitle('');
+      setDescription('');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'House rule could not be saved.');
+    } finally {
+      setIsSaving(false);
     }
-    setTitle('');
-    setDescription('');
   };
 
   const handleDelete = async (ruleId: string) => {
     if (window.confirm('Are you sure you want to remove this house rule?')) {
-      await deleteLivingRule?.(ruleId);
+      setActionError(null);
+      try {
+        await deleteLivingRule?.(ruleId);
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : 'House rule could not be deleted.');
+      }
+    }
+  };
+
+  const handleAcknowledge = async (ruleId: string) => {
+    if (actingRuleId) return;
+    setActingRuleId(ruleId);
+    setActionError(null);
+    try {
+      await agreeToRule(ruleId);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Your acknowledgement could not be saved.');
+    } finally {
+      setActingRuleId(null);
     }
   };
 
@@ -113,14 +139,18 @@ export const LivingRulesPage: React.FC = () => {
             Mutual co-living expectations, quiet hours, cleaning standards, and visitor policies in {activeWorkspace.name}
           </p>
         </div>
-        <Button
+        {canViewRules && <Button
           variant="primary"
           icon={<Plus className="w-4 h-4" />}
           onClick={handleOpenAdd}
         >
           Propose House Rule
-        </Button>
+        </Button>}
       </div>
+
+      {(isWorkspaceDataLoading || rulesResource?.status === 'loading') && <p role="status" className="rounded-xl border border-[#E3EAE4] bg-white p-3 text-sm text-[#78847C] dark:border-[#354A3D] dark:bg-[#202B25] dark:text-[#B1BDB4]">Loading household rules…</p>}
+      {rulesResource?.status === 'error' && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{rulesResource.message || 'House rules could not be loaded.'} <Button variant="outline" size="sm" className="ml-2" onClick={() => void refreshLivingRules().catch(() => {})}>Retry</Button></div>}
+      {actionError && !isModalOpen && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{actionError}</p>}
 
       {/* Category Filter Pills */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -139,16 +169,16 @@ export const LivingRulesPage: React.FC = () => {
         ))}
       </div>
 
-      {filteredRules.length === 0 ? (
+      {filteredRules.length === 0 && rulesResource?.status !== 'loading' && rulesResource?.status !== 'error' ? (
         <Card className="text-center py-12 space-y-3">
           <Shield className="w-10 h-10 mx-auto text-[#78847C] dark:text-[#B1BDB4] opacity-50" />
           <h3 className="text-base font-semibold text-[#202B25] dark:text-[#F1F4F0]">No house rules found</h3>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] max-w-sm mx-auto">
             Propose clear guidelines on quiet hours, shared kitchen cleaning, or guest stays for household harmony.
           </p>
-          <Button variant="primary" size="sm" icon={<Plus className="w-4 h-4" />} onClick={handleOpenAdd}>
+          {canViewRules && <Button variant="primary" size="sm" icon={<Plus className="w-4 h-4" />} onClick={handleOpenAdd}>
             Propose First Rule
-          </Button>
+          </Button>}
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -178,20 +208,20 @@ export const LivingRulesPage: React.FC = () => {
                           {rule.agreedByCount}/{rule.totalMembers} Agreed
                         </Badge>
                       )}
-                      <button
+                      {canViewRules && <button
                         onClick={() => handleOpenEdit(rule)}
                         className="p-1 rounded text-[#78847C] hover:text-[#202B25] dark:hover:text-[#F1F4F0]"
                         title="Edit rule"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
+                      </button>}
+                      {canViewRules && <button
                         onClick={() => handleDelete(rule.id)}
                         className="p-1 rounded text-rose-500 hover:text-rose-700"
                         title="Delete rule"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
 
@@ -209,15 +239,15 @@ export const LivingRulesPage: React.FC = () => {
                   <span className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
                     Updated {rule.updatedDate}
                   </span>
-                  <Button
+                  {canViewRules && <Button
                     variant={rule.hasUserAgreed ? 'secondary' : 'primary'}
                     size="sm"
                     icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-                    onClick={() => agreeToRule(rule.id)}
-                    disabled={rule.hasUserAgreed}
+                    onClick={() => void handleAcknowledge(rule.id)}
+                    disabled={rule.hasUserAgreed || actingRuleId === rule.id}
                   >
                     {rule.hasUserAgreed ? 'You Acknowledged ✓' : 'I Agree & Sign'}
-                  </Button>
+                  </Button>}
                 </div>
               </Card>
             );
@@ -233,6 +263,7 @@ export const LivingRulesPage: React.FC = () => {
         description="Guidelines require agreement among roommates for co-living harmony"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          {actionError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{actionError}</p>}
           <Input
             label="Rule Title"
             placeholder="e.g. Dishwasher Unloading Promptness"
@@ -271,8 +302,8 @@ export const LivingRulesPage: React.FC = () => {
             <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit">
-              {editingRule ? 'Save Changes' : 'Submit Proposal'}
+            <Button variant="primary" type="submit" disabled={isSaving || !canViewRules}>
+              {isSaving ? 'Saving…' : editingRule ? 'Save Changes' : 'Submit Proposal'}
             </Button>
           </div>
         </form>

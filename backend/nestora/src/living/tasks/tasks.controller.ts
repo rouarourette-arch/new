@@ -1,12 +1,17 @@
 import {
   Body,
+  CanActivate,
   Controller,
   Delete,
+  ExecutionContext,
+  ForbiddenException,
   Get,
+  Injectable,
   Param,
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -30,10 +35,22 @@ import { RequirePermissions } from '../../common/decorators/require-permissions.
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { TaskStatus } from '../../../../generated/prisma/client.js';
 
+/** Tasks are never available to Provider memberships, even if a custom role is misconfigured. */
+@Injectable()
+export class TasksWorkspaceRoleGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<{ workspaceRole?: string }>();
+    if (request.workspaceRole?.toUpperCase() === 'PROVIDER') {
+      throw new ForbiddenException('Providers cannot access household tasks');
+    }
+    return true;
+  }
+}
+
 @ApiTags('Living - Tasks & Chores')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, TasksWorkspaceRoleGuard)
 @Controller('households/:workspaceId/tasks')
 export class TasksController {
   constructor(private readonly tasksService: TasksService) {}
@@ -48,8 +65,14 @@ export class TasksController {
     @Param('workspaceId') workspaceId: string,
     @CurrentUser('id') userId: string,
     @Body() dto: CreateTaskDto,
+    @Req() request: { workspacePermissions?: string[] },
   ) {
-    const task = await this.tasksService.create(workspaceId, userId, dto);
+    const task = await this.tasksService.create(
+      workspaceId,
+      userId,
+      dto,
+      request.workspacePermissions ?? [],
+    );
     return { task };
   }
 
@@ -103,8 +126,15 @@ export class TasksController {
     @Param('id') id: string,
     @CurrentUser('id') userId: string,
     @Body() dto: UpdateTaskDto,
+    @Req() request: { workspacePermissions?: string[] },
   ) {
-    const task = await this.tasksService.update(workspaceId, id, userId, dto);
+    const task = await this.tasksService.update(
+      workspaceId,
+      id,
+      userId,
+      dto,
+      request.workspacePermissions ?? [],
+    );
     return { task };
   }
 

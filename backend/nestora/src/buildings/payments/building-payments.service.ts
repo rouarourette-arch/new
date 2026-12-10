@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,6 +10,8 @@ import { Prisma, ContributionStatus } from '../../../../generated/prisma/client.
 
 @Injectable()
 export class BuildingPaymentsService {
+  private recorderColumnSupport: Promise<boolean> | null = null;
+
   constructor(private readonly prisma: PrismaService) { }
 
   /**
@@ -21,37 +24,30 @@ export class BuildingPaymentsService {
     userId: string,
     dto: RecordPaymentDto,
   ) {
-    const contribution = await this.prisma.contribution.findFirst({
-      where: {
-        id: contributionId,
-        apartment: { buildingId },
-      },
-      include: {
-        apartment: true,
-      },
-    });
-
-    if (!contribution) {
-      throw new NotFoundException(`Contribution ${contributionId} not found in this building`);
-    }
-
+    await this.assertPaymentManager(buildingId, userId);
     const payAmount = Number(dto.amount);
-    const remaining = Number(contribution.remainingAmount);
-
     if (payAmount <= 0) {
       throw new BadRequestException('Payment amount must be strictly greater than zero');
     }
 
-    if (payAmount > remaining + 0.0001) {
-      throw new BadRequestException(
-        `Payment amount (${payAmount.toFixed(2)}) exceeds outstanding remaining balance (${remaining.toFixed(2)})`,
-      );
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      const contribution = await tx.contribution.findFirst({
+        where: { id: contributionId, apartment: { buildingId } },
+        include: { apartment: true },
+      });
+      if (!contribution) {
+        throw new NotFoundException(`Contribution ${contributionId} not found in this building`);
+      }
+      const remaining = Number(contribution.remainingAmount);
+      if (payAmount > remaining + 0.0001) {
+        throw new BadRequestException(
+          `Payment amount (${payAmount.toFixed(2)}) exceeds outstanding remaining balance (${remaining.toFixed(2)})`,
+        );
+      }
       const payment = await tx.buildingPayment.create({
         data: {
           contributionId,
+          recordedById: userId,
           amount: new Prisma.Decimal(payAmount.toFixed(2)),
           paymentDate: new Date(dto.paymentDate),
           method: dto.method.trim().toUpperCase(),
@@ -87,16 +83,23 @@ export class BuildingPaymentsService {
         payment,
         contribution: updatedContribution,
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   /**
    * List payments made for a specific contribution or entire building
    */
-  async findAll(buildingId: string, contributionId?: string) {
+  async findAll(buildingId: string, contributionId?: string, userId?: string) {
+    const role = await this.assertFinancialMember(buildingId, userId);
+    const hasRecorderColumn = await this.hasRecorderColumn();
     const whereClause: any = {
       contribution: {
-        apartment: { buildingId },
+        apartment: {
+          buildingId,
+          ...(role === 'RESIDENT'
+            ? { residencies: { some: { userId, endDate: null } } }
+            : {}),
+        },
       },
     };
 
@@ -106,7 +109,13 @@ export class BuildingPaymentsService {
 
     return this.prisma.buildingPayment.findMany({
       where: whereClause,
-      include: {
+      select: {
+        id: true,
+        amount: true,
+        paymentDate: true,
+        method: true,
+        proofUrl: true,
+        contributionId: true,
         contribution: {
           select: {
             id: true,
@@ -122,6 +131,9 @@ export class BuildingPaymentsService {
             },
           },
         },
+        ...(hasRecorderColumn
+          ? { recordedBy: { select: { id: true, fullName: true, email: true } } }
+          : {}),
       },
       orderBy: { paymentDate: 'desc' },
     });
@@ -130,21 +142,34 @@ export class BuildingPaymentsService {
   /**
    * Get single payment detail
    */
-  async findOne(buildingId: string, paymentId: string) {
+  async findOne(buildingId: string, paymentId: string, userId?: string) {
+    const role = await this.assertFinancialMember(buildingId, userId);
+    const hasRecorderColumn = await this.hasRecorderColumn();
     const payment = await this.prisma.buildingPayment.findFirst({
       where: {
         id: paymentId,
         contribution: {
-          apartment: { buildingId },
-        },
-      },
-      include: {
-        contribution: {
-          include: {
-            apartment: true,
-            expense: true,
+          apartment: {
+            buildingId,
+            ...(role === 'RESIDENT'
+              ? { residencies: { some: { userId, endDate: null } } }
+              : {}),
           },
         },
+      },
+      select: {
+        id: true,
+        amount: true,
+        paymentDate: true,
+        method: true,
+        proofUrl: true,
+        contributionId: true,
+        contribution: {
+          include: { apartment: true, expense: true },
+        },
+        ...(hasRecorderColumn
+          ? { recordedBy: { select: { id: true, fullName: true, email: true } } }
+          : {}),
       },
     });
 
@@ -155,77 +180,42 @@ export class BuildingPaymentsService {
     return payment;
   }
 
-  /**
-   * Reverse a recorded payment safely, updating contribution balances
-   */
-  async reversePayment(buildingId: string, paymentId: string, userId: string) {
-    const payment = await this.prisma.buildingPayment.findFirst({
-      where: {
-        id: paymentId,
-        contribution: {
-          apartment: { buildingId },
-        },
-      },
-      include: {
-        contribution: true,
-      },
+  private async assertFinancialMember(buildingId: string, userId?: string) {
+    if (!userId) throw new ForbiddenException('Building membership is required');
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId, workspaceId: buildingId } },
+      include: { role: { select: { name: true } } },
     });
-
-    if (!payment) {
-      throw new NotFoundException(`Payment ${paymentId} not found in this building`);
+    const role = membership?.role?.name?.toUpperCase();
+    if (membership?.status !== 'ACTIVE' || !['OWNER', 'MANAGER', 'RESIDENT'].includes(role ?? '')) {
+      throw new ForbiddenException('Financial data is unavailable to this workspace role');
     }
+    return role;
+  }
 
-    let contribution: any = payment.contribution;
-    if (!contribution && payment.contributionId) {
-      contribution = await this.prisma.contribution.findUnique({
-        where: { id: payment.contributionId },
-      });
+  private hasRecorderColumn(): Promise<boolean> {
+    if (!this.recorderColumnSupport) {
+      this.recorderColumnSupport = this.prisma.$queryRaw<Array<{ exists: boolean }>>`
+        SELECT EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'building_payments'
+            AND column_name = 'recordedById'
+        ) AS "exists"
+      `.then((rows) => rows[0]?.exists === true);
     }
+    return this.recorderColumnSupport;
+  }
 
-    if (!contribution) {
-      throw new NotFoundException(`Associated contribution for payment ${paymentId} not found`);
-    }
-
-    const paymentAmount = Number(payment.amount);
-
-    return this.prisma.$transaction(async (tx) => {
-      await tx.buildingPayment.delete({
-        where: { id: paymentId },
-      });
-
-      const newPaid = Math.max(0, Number(contribution.paidAmount) - paymentAmount);
-      const newRemaining = Math.min(Number(contribution.amount), Number(contribution.remainingAmount) + paymentAmount);
-      const newStatus: ContributionStatus =
-        newPaid <= 0.0001
-          ? ContributionStatus.UNPAID
-          : newRemaining <= 0.0001
-            ? ContributionStatus.PAID
-            : ContributionStatus.PARTIALLY_PAID;
-
-      const updatedContribution = await tx.contribution.update({
-        where: { id: contribution.id },
-        data: {
-          paidAmount: new Prisma.Decimal(newPaid.toFixed(2)),
-          remainingAmount: new Prisma.Decimal(newRemaining.toFixed(2)),
-          status: newStatus,
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          action: 'BUILDING_PAYMENT_REVERSED',
-          entityType: 'BUILDING_PAYMENT',
-          entityId: paymentId,
-          userId,
-          workspaceId: buildingId,
-        },
-      });
-
-      return {
-        message: 'Payment reversed successfully',
-        contribution: updatedContribution,
-      };
+  private async assertPaymentManager(buildingId: string, userId: string) {
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId, workspaceId: buildingId } },
+      include: { role: { select: { name: true } } },
     });
+    if (membership?.status !== 'ACTIVE' || !['OWNER', 'MANAGER'].includes(membership?.role?.name?.toUpperCase() ?? '')) {
+      throw new ForbiddenException('Only building owners and managers can record payments');
+    }
   }
 }
 

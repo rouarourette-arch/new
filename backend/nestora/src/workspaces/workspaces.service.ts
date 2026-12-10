@@ -211,6 +211,7 @@ export class WorkspacesService {
           select: {
             id: true,
             name: true,
+            permissions: { select: { code: true } },
           },
         },
       },
@@ -224,6 +225,9 @@ export class WorkspacesService {
       name: membership.workspace.name,
       description: membership.workspace.description,
       status: membership.workspace.status,
+      isDiscoverable: membership.workspace.isDiscoverable,
+      allowJoinRequests: membership.workspace.allowJoinRequests,
+      allowProviderAssignments: membership.workspace.allowProviderAssignments,
       createdAt: membership.workspace.createdAt,
       type: membership.workspace.building
         ? WorkspaceType.BUILDING
@@ -236,6 +240,7 @@ export class WorkspacesService {
         role: membership.role.name,
         status: membership.status,
         joinedAt: membership.joinedAt,
+        permissions: (membership.role.permissions ?? []).map((permission) => permission.code),
       },
     }));
   }
@@ -392,7 +397,7 @@ export class WorkspacesService {
       );
     }
 
-    if (isPlatformAdmin) {
+    if (isPlatformAdmin && !workspace.household) {
       return {
         id: workspace.id,
         name: workspace.name,
@@ -702,12 +707,17 @@ export class WorkspacesService {
         where: {
           id: workspaceId,
         },
+        select: { id: true, status: true, household: { select: { workspaceId: true } } },
       });
 
       if (!workspace) {
         throw new NotFoundException(
           `Workspace ${workspaceId} not found`,
         );
+      }
+
+      if (isPlatformAdmin && workspace.household) {
+        throw new ForbiddenException('Platform administrators do not have automatic access to private households');
       }
 
       if (!isPlatformAdmin) {
@@ -814,6 +824,7 @@ export class WorkspacesService {
         select: {
           id: true,
           status: true,
+          household: { select: { workspaceId: true } },
         },
       });
 
@@ -821,6 +832,10 @@ export class WorkspacesService {
         throw new NotFoundException(
           `Workspace ${workspaceId} not found`,
         );
+      }
+
+      if (isPlatformAdmin && workspace.household) {
+        throw new ForbiddenException('Platform administrators do not have automatic access to private households');
       }
 
       if (workspace.status !== WorkspaceStatus.ACTIVE) {
@@ -962,6 +977,7 @@ export class WorkspacesService {
       select: {
         id: true,
         status: true,
+        household: { select: { workspaceId: true } },
       },
     });
 
@@ -975,6 +991,11 @@ export class WorkspacesService {
       throw new ForbiddenException(
         'Only active workspaces can be edited',
       );
+    }
+
+    // Platform access is for platform operations, not private household data.
+    if (isPlatformAdmin && workspace.household) {
+      throw new ForbiddenException('Platform administrators do not have automatic access to private households');
     }
 
     if (isPlatformAdmin) {
@@ -1005,11 +1026,9 @@ export class WorkspacesService {
 
     const hasPermission =
       membership.role.name === 'OWNER' ||
-      membership.role.permissions.some(
-        (permission) =>
-          permission.code === 'workspace:edit' ||
-          permission.code === 'admin:manage_workspaces',
-      );
+      (membership.role.name !== 'PROVIDER' && membership.role.permissions.some(
+        (permission) => permission.code === 'workspace:edit',
+      ));
 
     if (!hasPermission) {
       throw new ForbiddenException(

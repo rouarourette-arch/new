@@ -1,5 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { ContributionActionType } from '../../../../generated/prisma/client.js';
+import { ContributionPointsService } from '../contribution-points/contribution-points.service.js';
 import {
   CreateFacilityDto,
   CreateInspectionDto,
@@ -11,14 +13,41 @@ import {
 
 @Injectable()
 export class FacilitiesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly pointsService: ContributionPointsService;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() contributionPoints?: ContributionPointsService,
+  ) {
+    this.pointsService = contributionPoints ?? new ContributionPointsService(prisma);
+  }
+
+  private recordActivity(workspaceId: string, userId: string, action: string, entityType: string, entityId: string) {
+    return this.prisma.auditLog.create({ data: { action, entityType, entityId, userId, workspaceId } });
+  }
+
+  private async assertHouseholdMember(householdId: string, userId: string, ownerOnly = false) {
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId, workspaceId: householdId } },
+      include: { role: true, workspace: { select: { household: { select: { workspaceId: true } } } } },
+    });
+    if (!membership || membership.status !== 'ACTIVE' || membership.workspace?.household?.workspaceId !== householdId) {
+      throw new ForbiddenException('An active Living household membership is required.');
+    }
+    if (ownerOnly && membership.role.name !== 'OWNER') throw new ForbiddenException('Only the household OWNER may manage shared facilities.');
+    if (!ownerOnly && !['OWNER', 'ROOMMATE'].includes(membership.role.name)) {
+      throw new ForbiddenException('Only household OWNER and ROOMMATE members may use shared facilities.');
+    }
+    return membership.role.name;
+  }
 
   // -------------------------------------------------------------
   // Facilities CRUD
   // -------------------------------------------------------------
 
-  async create(householdId: string, dto: CreateFacilityDto) {
-    return this.prisma.facility.create({
+  async create(householdId: string, userId: string, dto: CreateFacilityDto) {
+    await this.assertHouseholdMember(householdId, userId, true);
+    const facility = await this.prisma.facility.create({
       data: {
         householdId,
         name: dto.name.trim(),
@@ -39,11 +68,14 @@ export class FacilitiesService {
         },
       },
     });
+    await this.recordActivity(householdId, userId, 'FACILITY_CREATED', 'FACILITY', facility.id);
+    return facility;
   }
 
-  async findAll(householdId: string) {
+  async findAll(householdId: string, userId: string) {
+    await this.assertHouseholdMember(householdId, userId);
     return this.prisma.facility.findMany({
-      where: { householdId },
+      where: { householdId, isActive: true },
       orderBy: { name: 'asc' },
       include: {
         inspections: {
@@ -64,7 +96,8 @@ export class FacilitiesService {
     });
   }
 
-  async findOne(householdId: string, id: string) {
+  async findOne(householdId: string, id: string, userId: string) {
+    await this.assertHouseholdMember(householdId, userId);
     const facility = await this.prisma.facility.findFirst({
       where: { id, householdId },
       include: {
@@ -90,10 +123,11 @@ export class FacilitiesService {
     return facility;
   }
 
-  async update(householdId: string, id: string, dto: UpdateFacilityDto) {
-    await this.findOne(householdId, id);
+  async update(householdId: string, id: string, userId: string, dto: UpdateFacilityDto) {
+    await this.assertHouseholdMember(householdId, userId, true);
+    await this.findOne(householdId, id, userId);
 
-    return this.prisma.facility.update({
+    const facility = await this.prisma.facility.update({
       where: { id },
       data: {
         ...(dto.name !== undefined && { name: dto.name.trim() }),
@@ -111,12 +145,16 @@ export class FacilitiesService {
         reservations: { where: { endTime: { gte: new Date() } } },
       },
     });
+    await this.recordActivity(householdId, userId, 'FACILITY_UPDATED', 'FACILITY', id);
+    return facility;
   }
 
-  async delete(householdId: string, id: string) {
-    await this.findOne(householdId, id);
-    await this.prisma.facility.delete({ where: { id } });
-    return { success: true, message: `Facility ${id} deleted` };
+  async delete(householdId: string, id: string, userId: string) {
+    await this.assertHouseholdMember(householdId, userId, true);
+    await this.findOne(householdId, id, userId);
+    await this.prisma.facility.update({ where: { id }, data: { isActive: false, status: 'UNAVAILABLE' } });
+    await this.recordActivity(householdId, userId, 'FACILITY_ARCHIVED', 'FACILITY', id);
+    return { success: true, message: `Facility ${id} archived` };
   }
 
   // -------------------------------------------------------------
@@ -124,7 +162,7 @@ export class FacilitiesService {
   // -------------------------------------------------------------
 
   async recordInspection(householdId: string, facilityId: string, inspectorId: string, dto: CreateInspectionDto) {
-    await this.findOne(householdId, facilityId);
+    await this.findOne(householdId, facilityId, inspectorId);
 
     const inspection = await this.prisma.equipmentInspection.create({
       data: {
@@ -138,6 +176,16 @@ export class FacilitiesService {
       },
     });
 
+    await this.recordActivity(householdId, inspectorId, 'FACILITY_INSPECTION_RECORDED', 'EQUIPMENT_INSPECTION', inspection.id);
+    await this.pointsService.awardContribution({
+      householdId,
+      userId: inspectorId,
+      actionType: ContributionActionType.FACILITY_INSPECTION_RECORDED,
+      entityType: 'EQUIPMENT_INSPECTION',
+      entityId: inspection.id,
+      idempotencyKey: `FACILITY_INSPECTION:${inspection.id}`,
+    });
+
     return inspection;
   }
 
@@ -146,7 +194,7 @@ export class FacilitiesService {
   // -------------------------------------------------------------
 
   async reportIssue(householdId: string, facilityId: string, reporterId: string, dto: ReportIssueDto) {
-    await this.findOne(householdId, facilityId);
+    await this.findOne(householdId, facilityId, reporterId);
 
     const issue = await this.prisma.facilityIssue.create({
       data: {
@@ -161,6 +209,8 @@ export class FacilitiesService {
       },
     });
 
+    await this.recordActivity(householdId, reporterId, 'FACILITY_ISSUE_REPORTED', 'FACILITY_ISSUE', issue.id);
+
     return issue;
   }
 
@@ -169,12 +219,15 @@ export class FacilitiesService {
   // -------------------------------------------------------------
 
   async createReservation(householdId: string, facilityId: string, reserverId: string, dto: CreateReservationDto) {
-    await this.findOne(householdId, facilityId);
+    const facility = await this.findOne(householdId, facilityId, reserverId);
+    if (!facility.isActive || facility.status.toUpperCase() !== 'AVAILABLE') {
+      throw new BadRequestException('This facility is not currently available for reservations.');
+    }
 
     const start = new Date(dto.startTime);
     const end = new Date(dto.endTime);
 
-    if (start >= end) {
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) {
       throw new BadRequestException('Reservation end time must be after start time');
     }
 
@@ -194,7 +247,7 @@ export class FacilitiesService {
       throw new BadRequestException('This facility is already reserved during the requested time window');
     }
 
-    return this.prisma.facilityReservation.create({
+    const reservation = await this.prisma.facilityReservation.create({
       data: {
         facilityId,
         reserverId,
@@ -209,9 +262,12 @@ export class FacilitiesService {
         facility: { select: { id: true, name: true, location: true } },
       },
     });
+    await this.recordActivity(householdId, reserverId, 'FACILITY_RESERVATION_CREATED', 'FACILITY_RESERVATION', reservation.id);
+    return reservation;
   }
 
-  async findAllReservations(householdId: string, facilityId?: string) {
+  async findAllReservations(householdId: string, userId: string, facilityId?: string) {
+    await this.assertHouseholdMember(householdId, userId);
     return this.prisma.facilityReservation.findMany({
       where: {
         facility: { householdId },
@@ -225,7 +281,8 @@ export class FacilitiesService {
     });
   }
 
-  async updateReservation(householdId: string, facilityId: string, reservationId: string, dto: UpdateReservationDto) {
+  async updateReservation(householdId: string, facilityId: string, reservationId: string, userId: string, dto: UpdateReservationDto) {
+    const role = await this.assertHouseholdMember(householdId, userId);
     const reservation = await this.prisma.facilityReservation.findFirst({
       where: { id: reservationId, facilityId, facility: { householdId } },
     });
@@ -233,6 +290,9 @@ export class FacilitiesService {
     if (!reservation) {
       throw new NotFoundException(`Reservation ${reservationId} not found`);
     }
+    if (role !== 'OWNER' && reservation.reserverId !== userId) throw new ForbiddenException('You may only update your own facility reservations.');
+    if (dto.status !== undefined && dto.status !== 'CANCELLED') throw new BadRequestException('Reservations may only be cancelled, not reopened through this endpoint.');
+    if (reservation.status !== 'CONFIRMED') throw new BadRequestException('Only confirmed reservations may be updated.');
 
     const start = dto.startTime ? new Date(dto.startTime) : reservation.startTime;
     const end = dto.endTime ? new Date(dto.endTime) : reservation.endTime;
@@ -241,7 +301,7 @@ export class FacilitiesService {
       throw new BadRequestException('Reservation end time must be after start time');
     }
 
-    if ((dto.startTime || dto.endTime) && (dto.status !== 'CANCELLED' && reservation.status === 'CONFIRMED')) {
+    if (dto.startTime || dto.endTime) {
       const conflict = await this.prisma.facilityReservation.findFirst({
         where: {
           facilityId,
@@ -259,7 +319,7 @@ export class FacilitiesService {
       }
     }
 
-    return this.prisma.facilityReservation.update({
+    const updated = await this.prisma.facilityReservation.update({
       where: { id: reservationId },
       data: {
         ...(dto.title !== undefined && { title: dto.title.trim() }),
@@ -273,9 +333,12 @@ export class FacilitiesService {
         facility: { select: { id: true, name: true, location: true } },
       },
     });
+    await this.recordActivity(householdId, userId, dto.status === 'CANCELLED' ? 'FACILITY_RESERVATION_CANCELLED' : 'FACILITY_RESERVATION_UPDATED', 'FACILITY_RESERVATION', reservationId);
+    return updated;
   }
 
-  async deleteReservation(householdId: string, facilityId: string, reservationId: string) {
+  async deleteReservation(householdId: string, facilityId: string, reservationId: string, userId: string) {
+    const role = await this.assertHouseholdMember(householdId, userId);
     const reservation = await this.prisma.facilityReservation.findFirst({
       where: { id: reservationId, facilityId, facility: { householdId } },
     });
@@ -283,8 +346,10 @@ export class FacilitiesService {
     if (!reservation) {
       throw new NotFoundException(`Reservation ${reservationId} not found`);
     }
-
-    await this.prisma.facilityReservation.delete({ where: { id: reservationId } });
-    return { success: true, message: `Reservation ${reservationId} deleted` };
+    if (role !== 'OWNER' && reservation.reserverId !== userId) throw new ForbiddenException('You may only cancel your own facility reservations.');
+    if (reservation.status !== 'CONFIRMED') throw new BadRequestException('Only confirmed reservations may be cancelled.');
+    await this.prisma.facilityReservation.update({ where: { id: reservationId }, data: { status: 'CANCELLED' } });
+    await this.recordActivity(householdId, userId, 'FACILITY_RESERVATION_CANCELLED', 'FACILITY_RESERVATION', reservationId);
+    return { success: true, message: `Reservation ${reservationId} cancelled` };
   }
 }

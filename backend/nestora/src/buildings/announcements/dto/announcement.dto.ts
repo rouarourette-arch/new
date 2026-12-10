@@ -1,6 +1,7 @@
 import {
   IsBoolean,
   IsDateString,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -23,15 +24,15 @@ export class CreateAnnouncementDto {
   @IsDateString()
   publishedAt?: string;
 
+  @ApiPropertyOptional({ enum: ['General Notice', 'Maintenance Window', 'Community Event', 'Urgent Alert', 'Policy Update'] })
+  @IsOptional()
+  @IsIn(['General Notice', 'Maintenance Window', 'Community Event', 'Urgent Alert', 'Policy Update'])
+  category?: string;
+
   @ApiPropertyOptional({ description: 'Target audience for the announcement', example: 'ALL_RESIDENTS' })
   @IsOptional()
-  @IsString()
+  @IsIn(['ALL_RESIDENTS', 'OWNERS_ONLY', 'BOARD_ONLY'])
   targetAudience?: string;
-
-  @ApiPropertyOptional({ description: 'Category of the announcement', example: 'GENERAL' })
-  @IsOptional()
-  @IsString()
-  category?: string;
 
   @ApiPropertyOptional({ description: 'Whether to pin this announcement at the top', example: true })
   @IsOptional()
@@ -56,15 +57,15 @@ export class UpdateAnnouncementDto {
   @IsString()
   content?: string;
 
+  @ApiPropertyOptional({ enum: ['General Notice', 'Maintenance Window', 'Community Event', 'Urgent Alert', 'Policy Update'] })
+  @IsOptional()
+  @IsIn(['General Notice', 'Maintenance Window', 'Community Event', 'Urgent Alert', 'Policy Update'])
+  category?: string;
+
   @ApiPropertyOptional({ description: 'Target audience for the announcement' })
   @IsOptional()
-  @IsString()
+  @IsIn(['ALL_RESIDENTS', 'OWNERS_ONLY', 'BOARD_ONLY'])
   targetAudience?: string;
-
-  @ApiPropertyOptional({ description: 'Category of the announcement' })
-  @IsOptional()
-  @IsString()
-  category?: string;
 
   @ApiPropertyOptional({ description: 'Whether to pin this announcement' })
   @IsOptional()

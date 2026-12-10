@@ -19,8 +19,9 @@ describe('RulesService', () => {
         upsert: vi.fn(),
       },
       membership: {
-        count: vi.fn().mockResolvedValue(4),
+        findMany: vi.fn().mockResolvedValue([{ userId: 'u-1' }, { userId: 'u-2' }]),
       },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
     };
     service = new RulesService(mockPrisma);
   });
@@ -58,12 +59,13 @@ describe('RulesService', () => {
       {
         id: 'rule-1',
         title: 'Cleaning',
-        acknowledgments: [{ userId: 'u-2' }],
+        acknowledgments: [{ userId: 'u-2' }, { userId: 'u-left' }],
       },
     ]);
 
     const res = await service.findAll('ws-1', 'u-1');
     expect(res[0].agreedByCount).toBe(1);
+    expect(res[0].totalMembers).toBe(2);
     expect(res[0].hasUserAgreed).toBe(false);
   });
 
@@ -84,5 +86,26 @@ describe('RulesService', () => {
   it('throws NotFoundException when rule is missing', async () => {
     mockPrisma.householdRule.findFirst.mockResolvedValue(null);
     await expect(service.findOne('ws-1', 'missing-rule')).rejects.toThrow(NotFoundException);
+  });
+
+  it('persists edits and returns the updated rule', async () => {
+    const current = { id: 'rule-1', householdId: 'ws-1', acknowledgments: [] };
+    const updated = { ...current, title: 'Quiet hours', acknowledgments: [] };
+    mockPrisma.householdRule.findFirst.mockResolvedValue(current);
+    mockPrisma.householdRule.update.mockResolvedValue(updated);
+
+    await service.update('ws-1', 'rule-1', { title: ' Quiet hours ' }, 'u-1');
+
+    expect(mockPrisma.householdRule.update).toHaveBeenCalledWith({
+      where: { id: 'rule-1' },
+      data: { title: 'Quiet hours' },
+    });
+  });
+
+  it('rejects blank rule text after trimming', async () => {
+    await expect(service.create('ws-1', 'u-1', {
+      title: '  ', description: 'Description', category: 'Other',
+    })).rejects.toThrow('Rule title, description, and category are required');
+    expect(mockPrisma.householdRule.create).not.toHaveBeenCalled();
   });
 });

@@ -77,6 +77,27 @@ describe('verified invitation API contracts', () => {
   });
 });
 
+describe('workspace activity history API contract', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('returns persisted actor, affected record, workspace and timestamp fields', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      items: [{
+        id: 'audit-1', action: 'EXPENSE_CREATED', entityType: 'EXPENSE', entityId: 'expense-1',
+        createdAt: '2026-12-02T10:00:00.000Z',
+        user: { id: 'user-1', fullName: 'Household Owner', email: 'owner@example.test' },
+        workspace: { id: 'ws-1', name: 'Shared Home' },
+      }], total: 1, page: 1, limit: 50, totalPages: 1,
+    });
+
+    await expect(workspaceService.getWorkspaceAuditLogs('ws-1')).resolves.toMatchObject({
+      items: [{ action: 'EXPENSE_CREATED', entityId: 'expense-1', user: { fullName: 'Household Owner' } }],
+      total: 1,
+    });
+    expect(apiClient.get).toHaveBeenCalledWith('/workspaces/ws-1/audit-logs', { params: { page: 1, limit: 50 } });
+  });
+});
+
 describe('invitation journey helpers', () => {
   it('extracts a token only from a safe invitation return path', () => {
     expect(getInvitationTokenFromRedirect('/invitations/abc%2F123')).toBe('abc/123');

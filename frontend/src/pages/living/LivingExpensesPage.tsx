@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Receipt,
   Plus,
@@ -21,10 +21,26 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { Expense } from '../../types';
+import { livingService } from '../../services/livingService';
+import { formatTnd } from '../../services/currency';
+
+export const isEligibleExpenseMember = (m: { status?: string; role?: string }): boolean => {
+  if (m.status !== 'ACTIVE') return false;
+  const roleUpper = (m.role || '').toUpperCase();
+  if (roleUpper === 'PROVIDER') return false;
+  return (
+    roleUpper === 'OWNER' ||
+    roleUpper === 'WORKSPACE_OWNER' ||
+    roleUpper === 'ROOMMATE'
+  );
+};
 
 export const LivingExpensesPage: React.FC = () => {
-  const { expenses, addExpense, updateExpense, deleteExpense, members, currentUser } = useData();
+  const { expenses, addExpense, updateExpense, deleteExpense, refreshLivingExpenses, members, currentUser, activeWorkspace } = useData();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSavingExpense, setIsSavingExpense] = useState(false);
+  const savingExpenseRef = useRef(false);
+  const creationRequestIdRef = useRef<string | null>(null);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
@@ -32,7 +48,7 @@ export const LivingExpensesPage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<Expense['category']>('Groceries');
-  const [paidById, setPaidById] = useState(currentUser.id);
+  const [paidById, setPaidById] = useState(currentUser?.id ?? '');
   const [splitType, setSplitType] = useState<Expense['splitType']>('EQUAL');
   const [notes, setNotes] = useState('');
 
@@ -40,17 +56,33 @@ export const LivingExpensesPage: React.FC = () => {
   const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [customShares, setCustomShares] = useState<Record<string, string>>({}); // memberId -> string (percentage or exact amount)
   const [formError, setFormError] = useState<string | null>(null);
+  const [paymentShare, setPaymentShare] = useState<{ expense: Expense; share: Expense['splitWith'][number] } | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [paymentSuccess, setPaymentSuccess] = useState<string | null>(null);
+  const [isPaying, setIsPaying] = useState(false);
+
+  // Eligible household members for shared expenses (OWNER, ROOMMATE only; ACTIVE only; exclude PROVIDER)
+  const eligibleMembers = useMemo(() => {
+    return members.filter(isEligibleExpenseMember);
+  }, [members]);
 
   // Initialize form when opening modal for create or edit
   const openCreateModal = () => {
+    creationRequestIdRef.current = globalThis.crypto?.randomUUID?.() ?? null;
     setEditingExpense(null);
     setTitle('');
     setAmount('');
     setCategory('Groceries');
-    setPaidById(currentUser.id);
+    const defaultPayer =
+      eligibleMembers.find((m) => m.userId === currentUser?.id) ||
+      eligibleMembers[0];
+    setPaidById(defaultPayer?.userId ?? '');
     setSplitType('EQUAL');
     setNotes('');
-    setParticipantIds(members.map((m) => m.userId));
+    setParticipantIds(
+      eligibleMembers.map((m) => m.userId).filter(Boolean) as string[]
+    );
     setCustomShares({});
     setFormError(null);
     setIsModalOpen(true);
@@ -61,12 +93,26 @@ export const LivingExpensesPage: React.FC = () => {
     setTitle(exp.title);
     setAmount(String(exp.amount));
     setCategory(exp.category);
-    setPaidById(exp.paidById);
+
+    const existingPayer = eligibleMembers.find((m) => m.userId === exp.paidById);
+    setPaidById(
+      existingPayer?.userId ??
+        (eligibleMembers.some((m) => m.userId === exp.paidById)
+          ? exp.paidById
+          : eligibleMembers[0]?.userId ?? '')
+    );
     setSplitType(exp.splitType || 'EQUAL');
     setNotes(exp.notes || '');
 
-    const currentPartIds = exp.splitWith.map((sw) => sw.memberId);
-    setParticipantIds(currentPartIds.length > 0 ? currentPartIds : members.map((m) => m.userId));
+    const currentPartIds = exp.splitWith
+      .map((sw) => sw.memberId)
+      .filter((id) => eligibleMembers.some((m) => m.userId === id));
+
+    setParticipantIds(
+      currentPartIds.length > 0
+        ? currentPartIds
+        : (eligibleMembers.map((m) => m.userId).filter(Boolean) as string[])
+    );
 
     const initialShares: Record<string, string> = {};
     exp.splitWith.forEach((sw) => {
@@ -98,7 +144,9 @@ export const LivingExpensesPage: React.FC = () => {
       let remainder = Math.round((numAmount - share * participantIds.length) * 100) / 100;
 
       return participantIds.map((id, index) => {
-        const m = members.find((mem) => mem.userId === id);
+        const m =
+          eligibleMembers.find((mem) => mem.userId === id) ||
+          members.find((mem) => mem.userId === id);
         // Add residual penny to first participant to guarantee penny-exact reconciliation
         const finalShare = index === 0 ? share + remainder : share;
         return {
@@ -111,7 +159,9 @@ export const LivingExpensesPage: React.FC = () => {
 
     if (splitType === 'PERCENTAGE') {
       return participantIds.map((id) => {
-        const m = members.find((mem) => mem.userId === id);
+        const m =
+          eligibleMembers.find((mem) => mem.userId === id) ||
+          members.find((mem) => mem.userId === id);
         const pct = parseFloat(customShares[id]) || 0;
         const shareAmount = Math.round(((numAmount * pct) / 100) * 100) / 100;
         return {
@@ -124,7 +174,9 @@ export const LivingExpensesPage: React.FC = () => {
 
     if (splitType === 'EXACT') {
       return participantIds.map((id) => {
-        const m = members.find((mem) => mem.userId === id);
+        const m =
+          eligibleMembers.find((mem) => mem.userId === id) ||
+          members.find((mem) => mem.userId === id);
         const exact = parseFloat(customShares[id]) || 0;
         return {
           memberId: id,
@@ -135,7 +187,7 @@ export const LivingExpensesPage: React.FC = () => {
     }
 
     return [];
-  }, [amount, splitType, participantIds, customShares, members]);
+  }, [amount, splitType, participantIds, customShares, eligibleMembers, members]);
 
   // Total allocated shares
   const totalAllocated = useMemo(() => {
@@ -172,13 +224,13 @@ export const LivingExpensesPage: React.FC = () => {
       const diff = Math.abs(totalAllocated - numAmount);
       if (diff > 0.05) {
         setFormError(
-          `Sum of participant shares ($${totalAllocated.toFixed(2)}) must match expense amount ($${numAmount.toFixed(2)}). Difference: $${(numAmount - totalAllocated).toFixed(2)}`
+          `Sum of participant shares (${formatTnd(totalAllocated)}) must match expense amount (${formatTnd(numAmount)}). Difference: ${formatTnd(numAmount - totalAllocated)}`
         );
         return;
       }
     }
 
-    const payer = members.find((m) => m.userId === paidById);
+    const payer = eligibleMembers.find((m) => m.userId === paidById);
     if (!payer) {
       setFormError('Select an active workspace member as the payer.');
       return;
@@ -191,6 +243,9 @@ export const LivingExpensesPage: React.FC = () => {
       settled: item.memberId === payer.userId,
     }));
 
+    if (savingExpenseRef.current) return;
+    savingExpenseRef.current = true;
+    setIsSavingExpense(true);
     try {
       if (editingExpense) {
         await updateExpense(editingExpense.id, {
@@ -214,12 +269,17 @@ export const LivingExpensesPage: React.FC = () => {
         splitType,
         splitWith,
         notes: notes.trim(),
+        creationRequestId: creationRequestIdRef.current ?? undefined,
         });
+        creationRequestIdRef.current = null;
       }
 
       setIsModalOpen(false);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Expense could not be saved.');
+    } finally {
+      savingExpenseRef.current = false;
+      setIsSavingExpense(false);
     }
   };
 
@@ -234,9 +294,43 @@ export const LivingExpensesPage: React.FC = () => {
   });
 
   const totalSpent = expenses.reduce((acc, curr) => acc + curr.amount, 0);
+  const canEditAllExpenses = activeWorkspace?.permissions?.includes('expenses:edit_all') === true;
+  const canEditOwnExpenses = activeWorkspace?.permissions?.includes('expenses:edit_own') === true;
+  const canRecordPayments =
+    activeWorkspace?.permissions?.includes('payments:record') === true &&
+    ['OWNER', 'WORKSPACE_OWNER', 'ROOMMATE'].includes(activeWorkspace?.role ?? '');
+  const canDeleteExpenses = ['OWNER', 'WORKSPACE_OWNER'].includes(activeWorkspace?.role ?? '');
+
+  const submitOwnSharePayment = async () => {
+    if (!paymentShare?.share.debtId || !activeWorkspace?.id) return;
+    setPaymentError(null);
+    setIsPaying(true);
+    try {
+      await livingService.recordSettlement(activeWorkspace.id, paymentShare.share.debtId, {
+        amount: paymentShare.share.remainingAmount ?? paymentShare.share.shareAmount,
+        method: paymentMethod,
+        note: `Payment for "${paymentShare.expense.title}"`,
+        settlementDate: new Date().toISOString().slice(0, 10),
+      });
+      await refreshLivingExpenses();
+      setPaymentSuccess('Payment submitted. Your debt balance will change after the creditor confirms it.');
+      setPaymentShare(null);
+    } catch (error: any) {
+      setPaymentError(error?.response?.data?.message || error?.message || 'Payment could not be recorded.');
+    } finally {
+      setIsPaying(false);
+    }
+  };
+
+  const getExpenseCreatorName = (expense: Expense) => {
+    if (expense.createdByName?.trim()) return expense.createdByName;
+    if (!expense.createdById) return 'Unknown creator';
+    return members.find((member) => member.userId === expense.createdById)?.name ?? 'Unknown creator';
+  };
 
   return (
     <div className="space-y-6">
+      {paymentSuccess && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">{paymentSuccess}</p>}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#202B25] dark:text-[#F1F4F0]">
@@ -266,7 +360,7 @@ export const LivingExpensesPage: React.FC = () => {
               Total Recorded Expenses
             </p>
             <h3 className="text-2xl font-extrabold text-[#202B25] dark:text-[#F1F4F0]">
-              ${totalSpent.toFixed(2)}
+              {formatTnd(totalSpent)}
             </h3>
           </div>
         </Card>
@@ -280,7 +374,7 @@ export const LivingExpensesPage: React.FC = () => {
               Your Average Share
             </p>
             <h3 className="text-2xl font-extrabold text-[#202B25] dark:text-[#F1F4F0]">
-              ${(totalSpent / (members.length || 1)).toFixed(2)}
+              {formatTnd(totalSpent / (members.length || 1))}
             </h3>
           </div>
         </Card>
@@ -329,6 +423,7 @@ export const LivingExpensesPage: React.FC = () => {
                 <th className="py-3 px-4">Expense Details</th>
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4">Paid By</th>
+                <th className="py-3 px-4">Created By</th>
                 <th className="py-3 px-4">Total Amount</th>
                 <th className="py-3 px-4">Split Breakdown</th>
                 <th className="py-3 px-4">Date</th>
@@ -342,6 +437,9 @@ export const LivingExpensesPage: React.FC = () => {
                     <p className="font-bold text-sm text-[#202B25] dark:text-[#F1F4F0]">
                       {exp.title}
                     </p>
+                    <Badge variant={exp.paymentStatus === 'PAID' ? 'success' : exp.paymentStatus === 'PARTIALLY_PAID' ? 'warning' : 'neutral'} size="sm">
+                      {exp.paymentStatus ?? 'UNPAID'}
+                    </Badge>
                     {exp.notes && (
                       <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] mt-0.5">
                         {exp.notes}
@@ -356,24 +454,30 @@ export const LivingExpensesPage: React.FC = () => {
                   <td className="py-3.5 px-4 font-medium text-xs text-[#202B25] dark:text-[#F1F4F0]">
                     {exp.paidByName}
                   </td>
+                  <td className="py-3.5 px-4 text-xs text-[#202B25] dark:text-[#F1F4F0]">
+                    {getExpenseCreatorName(exp)}
+                  </td>
                   <td className="py-3.5 px-4 font-mono font-extrabold text-sm text-[#202B25] dark:text-[#F1F4F0]">
-                    ${exp.amount.toFixed(2)}
+                    {formatTnd(exp.amount)}
                   </td>
                   <td className="py-3.5 px-4">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {exp.splitWith.map((s, idx) => (
-                        <span
-                          key={idx}
-                          className={`text-[10px] px-2 py-0.5 rounded-md font-mono ${
-                            s.settled
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                              : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                          }`}
-                          title={`${s.memberName}: $${s.shareAmount.toFixed(2)} (${s.settled ? 'Settled' : 'Pending'})`}
-                        >
-                          {s.memberName.split(' ')[0]}: ${s.shareAmount.toFixed(2)}
-                        </span>
-                      ))}
+                      {exp.splitWith.map((s) => {
+                        const name = s.memberName || members.find((member) => member.userId === s.memberId)?.name || 'Member';
+                        const status = s.paymentStatus ?? (s.settled ? 'PAID' : 'UNPAID');
+                        const ownOutstandingShare = canRecordPayments && s.memberId === currentUser?.id && !!s.debtId && status !== 'PAID';
+                        return (
+                          <div key={s.memberId} className="flex flex-col rounded-md bg-[#F3F5F2] dark:bg-[#1D2A23] px-2 py-1 text-[10px]">
+                            <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{name}: {formatTnd(s.shareAmount)} · {status}</span>
+                            {s.remainingAmount != null && s.remainingAmount > 0 && <span className="text-amber-700 dark:text-amber-300">Remaining {formatTnd(s.remainingAmount)}</span>}
+                            {ownOutstandingShare && (
+                              <button type="button" onClick={() => { setPaymentShare({ expense: exp, share: s }); setPaymentError(null); }} className="mt-1 font-semibold text-emerald-700 dark:text-emerald-300 text-left hover:underline">
+                                Mark as Paid
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </td>
                   <td className="py-3.5 px-4 text-xs text-[#78847C] dark:text-[#B1BDB4] whitespace-nowrap">
@@ -381,20 +485,24 @@ export const LivingExpensesPage: React.FC = () => {
                   </td>
                   <td className="py-3.5 px-4 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button
-                        onClick={() => openEditModal(exp)}
-                        className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
-                        title="Edit expense"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(exp.id)}
-                        className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
-                        title="Delete expense entry"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {(canEditAllExpenses || (canEditOwnExpenses && exp.createdById === currentUser?.id)) && (
+                        <button
+                          onClick={() => openEditModal(exp)}
+                          className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
+                          title="Edit expense"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                      )}
+                      {canDeleteExpenses && (
+                        <button
+                          onClick={() => handleDelete(exp.id)}
+                          className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                          title="Delete expense entry"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -429,7 +537,7 @@ export const LivingExpensesPage: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="Total Cost ($)"
+              label="Total Cost (TND)"
               type="number"
               step="0.01"
               placeholder="0.00"
@@ -458,9 +566,9 @@ export const LivingExpensesPage: React.FC = () => {
               value={paidById}
               onChange={(e) => setPaidById(e.target.value)}
             >
-              {members.map((m) => (
+              {eligibleMembers.map((m) => (
                 <option key={m.id} value={m.userId || m.id}>
-                  {m.name} ({m.unitOrRoom || 'Roommate'})
+                  {m.name || m.email} ({m.role === 'WORKSPACE_OWNER' || m.role === 'OWNER' ? 'Owner' : 'Roommate'})
                 </option>
               ))}
             </Select>
@@ -472,7 +580,7 @@ export const LivingExpensesPage: React.FC = () => {
             >
               <option value="EQUAL">Equal Split (1 / N)</option>
               <option value="PERCENTAGE">Custom Percentage (%)</option>
-              <option value="EXACT">Custom Exact Amount ($)</option>
+              <option value="EXACT">Custom Exact Amount (TND)</option>
             </Select>
           </div>
 
@@ -480,15 +588,15 @@ export const LivingExpensesPage: React.FC = () => {
           <div className="space-y-2 pt-2 border-t border-[#E3EAE4] dark:border-[#354A3D]">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                Split Participants ({participantIds.length} of {members.length} selected)
+                Split Participants ({participantIds.length} of {eligibleMembers.length} selected)
               </label>
               <span className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
-                Allocated: ${totalAllocated.toFixed(2)} / ${parseFloat(amount) || 0}
+                Allocated: {formatTnd(totalAllocated)} / {formatTnd(parseFloat(amount) || 0)}
               </span>
             </div>
 
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {members.map((m) => {
+              {eligibleMembers.map((m) => {
                 const isSelected = participantIds.includes(m.userId);
                 const currentShare = calculatedBreakdown.find((b) => b.memberId === m.userId);
 
@@ -533,7 +641,7 @@ export const LivingExpensesPage: React.FC = () => {
 
                         {splitType === 'EXACT' && (
                           <div className="flex items-center gap-1">
-                            <span className="text-xs text-[#78847C] dark:text-[#B1BDB4]">$</span>
+                            <span className="text-xs text-[#78847C] dark:text-[#B1BDB4]">TND</span>
                             <input
                               type="number"
                               step="0.01"
@@ -549,7 +657,7 @@ export const LivingExpensesPage: React.FC = () => {
                         )}
 
                         <span className="text-xs font-mono font-bold text-[#234B3A] dark:text-[#8FAF9A] min-w-[65px] text-right">
-                          ${(currentShare?.shareAmount || 0).toFixed(2)}
+                          {formatTnd(currentShare?.shareAmount || 0)}
                         </span>
                       </div>
                     )}
@@ -570,11 +678,34 @@ export const LivingExpensesPage: React.FC = () => {
             <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit">
-              {editingExpense ? 'Save Changes' : 'Save to Ledger'}
+            <Button variant="primary" type="submit" disabled={isSavingExpense}>
+              {isSavingExpense ? 'Saving...' : editingExpense ? 'Save Changes' : 'Save to Ledger'}
             </Button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        isOpen={paymentShare !== null}
+        onClose={() => !isPaying && setPaymentShare(null)}
+        title="Mark your share as paid"
+        description={paymentShare ? `${paymentShare.expense.title} · Remaining ${formatTnd(paymentShare.share.remainingAmount ?? paymentShare.share.shareAmount)}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={isPaying} onClick={() => setPaymentShare(null)}>Cancel</Button>
+            <Button variant="primary" disabled={isPaying} onClick={submitOwnSharePayment}>{isPaying ? 'Recording…' : 'Confirm Payment'}</Button>
+          </>
+        )}
+      >
+        <div className="space-y-4">
+          {paymentError && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{paymentError}</div>}
+          <Select label="Payment method" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} options={[
+            { value: 'CASH', label: 'Cash' },
+            { value: 'BANK_TRANSFER', label: 'Bank transfer' },
+            { value: 'CARD', label: 'Card' },
+            { value: 'OTHER', label: 'Other' },
+          ]} />
+          <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">This records the remaining share amount against your own debt.</p>
+        </div>
       </Modal>
     </div>
   );

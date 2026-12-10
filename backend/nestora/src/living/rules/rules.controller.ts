@@ -21,12 +21,15 @@ import { RulesService } from './rules.service.js';
 import { CreateHouseholdRuleDto, UpdateHouseholdRuleDto } from './dto/rules.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
+import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 
 @ApiTags('Living - House Rules')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, PermissionsGuard)
+@RequirePermissions('workspace:view')
 @Controller('households/:workspaceId/rules')
 export class RulesController {
   constructor(private readonly rulesService: RulesService) {}
@@ -79,8 +82,9 @@ export class RulesController {
   async delete(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.rulesService.delete(workspaceId, id);
+    return this.rulesService.delete(workspaceId, id, userId);
   }
 
   @Post(':id/acknowledge')

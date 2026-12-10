@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Lock,
   Search,
   Filter,
   ShieldCheck,
@@ -16,24 +15,112 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Input } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
+import { workspaceService, type WorkspaceAuditRecord } from '../../services/workspaceService';
 
 export const AuditLogsPage: React.FC = () => {
-  const { auditLogs, currentUser } = useData();
+  const { auditLogs, currentUser, activeWorkspace } = useData();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [workspaceLogs, setWorkspaceLogs] = useState<WorkspaceAuditRecord[]>([]);
+  const [workspaceLogsLoading, setWorkspaceLogsLoading] = useState(false);
+  const [workspaceLogsError, setWorkspaceLogsError] = useState<string | null>(null);
+  const [workspaceLogsHasMore, setWorkspaceLogsHasMore] = useState(false);
+  const [workspaceLogsPage, setWorkspaceLogsPage] = useState(1);
+  const [workspaceLogsLoadingMore, setWorkspaceLogsLoadingMore] = useState(false);
+  const requestSequence = useRef(0);
+
+  useEffect(() => {
+    const workspaceId = activeWorkspace?.id;
+    const sequence = ++requestSequence.current;
+    if (currentUser.isPlatformAdmin === true || !workspaceId) {
+      setWorkspaceLogs([]);
+      setWorkspaceLogsLoading(false);
+      setWorkspaceLogsError(null);
+      return;
+    }
+    setWorkspaceLogs([]);
+    setWorkspaceLogsLoading(true);
+    setWorkspaceLogsError(null);
+    void workspaceService.getWorkspaceAuditLogs(workspaceId, 1, 50)
+      .then((result) => {
+        if (sequence === requestSequence.current) {
+          setWorkspaceLogs(result.items);
+          setWorkspaceLogsPage(result.page);
+          setWorkspaceLogsHasMore(result.page < result.totalPages);
+        }
+      })
+      .catch((error: unknown) => {
+        if (sequence === requestSequence.current) {
+          setWorkspaceLogsError(error instanceof Error ? error.message : 'Activity history could not be loaded.');
+        }
+      })
+      .finally(() => {
+        if (sequence === requestSequence.current) setWorkspaceLogsLoading(false);
+      });
+    return () => { requestSequence.current += 1; };
+  }, [activeWorkspace?.id, currentUser.isPlatformAdmin]);
+
+  const loadMoreWorkspaceLogs = async () => {
+    const workspaceId = activeWorkspace?.id;
+    if (!workspaceId || !workspaceLogsHasMore || workspaceLogsLoadingMore) return;
+    const sequence = requestSequence.current;
+    setWorkspaceLogsLoadingMore(true);
+    try {
+      const result = await workspaceService.getWorkspaceAuditLogs(workspaceId, workspaceLogsPage + 1, 50);
+      if (sequence !== requestSequence.current) return;
+      setWorkspaceLogs((current) => [...current, ...result.items]);
+      setWorkspaceLogsPage(result.page);
+      setWorkspaceLogsHasMore(result.page < result.totalPages);
+    } catch (error) {
+      if (sequence === requestSequence.current) setWorkspaceLogsError(error instanceof Error ? error.message : 'More activity could not be loaded.');
+    } finally {
+      if (sequence === requestSequence.current) setWorkspaceLogsLoadingMore(false);
+    }
+  };
+
+  const retryWorkspaceLogs = async () => {
+    const workspaceId = activeWorkspace?.id;
+    if (!workspaceId || workspaceLogsLoading) return;
+    const sequence = ++requestSequence.current;
+    setWorkspaceLogsLoading(true);
+    setWorkspaceLogsError(null);
+    try {
+      const result = await workspaceService.getWorkspaceAuditLogs(workspaceId, 1, 50);
+      if (sequence !== requestSequence.current) return;
+      setWorkspaceLogs(result.items);
+      setWorkspaceLogsPage(result.page);
+      setWorkspaceLogsHasMore(result.page < result.totalPages);
+    } catch (error) {
+      if (sequence === requestSequence.current) setWorkspaceLogsError(error instanceof Error ? error.message : 'Activity history could not be loaded.');
+    } finally {
+      if (sequence === requestSequence.current) setWorkspaceLogsLoading(false);
+    }
+  };
 
   if (currentUser.isPlatformAdmin !== true) {
+    const filteredActivity = workspaceLogs.filter((entry) => {
+      const matchesCategory = selectedCategory === 'ALL' || entry.entityType === selectedCategory;
+      const matchesSearch = [entry.action, entry.entityType, entry.entityId, entry.user.fullName, entry.user.email]
+        .some((value) => value.toLowerCase().includes(searchTerm.toLowerCase()));
+      return matchesCategory && matchesSearch;
+    });
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-6 space-y-4">
-        <div className="w-16 h-16 rounded-3xl bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center">
-          <Lock className="w-8 h-8" />
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-[#202B25] dark:text-[#F1F4F0]">Household Activity History</h1>
+          <p className="mt-1 text-sm text-[#78847C] dark:text-[#B1BDB4]">Read only record of actions in {activeWorkspace?.name || 'the active household'}.</p>
         </div>
-        <h2 className="text-xl font-bold text-[#202B25] dark:text-[#F1F4F0]">
-          Restricted Platform Security Boundary
-        </h2>
-        <p className="text-sm text-[#78847C] dark:text-[#B1BDB4] max-w-md">
-          Only Platform Super Administrators (PLATFORM_ADMIN) have authorized privileges to view global system and security audit trails.
-        </p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <Input placeholder="Search actor, action, record…" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} leftIcon={<Search className="w-4 h-4" />} />
+          <select value={selectedCategory} onChange={(event) => setSelectedCategory(event.target.value)} className="rounded-xl border border-[#E3EAE4] bg-white px-3 py-2 text-sm dark:border-[#354A3D] dark:bg-[#26372E] dark:text-[#F1F4F0]">
+            <option value="ALL">All record types</option>
+            {[...new Set(workspaceLogs.map((entry) => entry.entityType))].sort().map((entityType) => <option key={entityType} value={entityType}>{entityType.replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+        {workspaceLogsLoading && <p role="status" className="rounded-xl border border-[#E3EAE4] bg-white p-4 text-sm text-[#78847C] dark:border-[#354A3D] dark:bg-[#202B25]">Loading activity history…</p>}
+        {workspaceLogsError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{workspaceLogsError}<Button variant="outline" size="sm" className="ml-3" onClick={() => void retryWorkspaceLogs()}>Retry</Button></div>}
+        {!workspaceLogsLoading && !workspaceLogsError && filteredActivity.length === 0 && <Card className="py-12 text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">No household activity records found.</Card>}
+        {!workspaceLogsLoading && !workspaceLogsError && filteredActivity.length > 0 && <><Card padding="none" className="overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-[#E3EAE4] bg-[#F3F5F2]/70 text-xs uppercase text-[#78847C] dark:border-[#354A3D] dark:bg-[#1D2A23] dark:text-[#B1BDB4]"><tr><th className="px-4 py-3">Timestamp</th><th className="px-4 py-3">Actor</th><th className="px-4 py-3">Action</th><th className="px-4 py-3">Affected record</th></tr></thead><tbody className="divide-y divide-[#E3EAE4] dark:divide-[#354A3D]">{filteredActivity.map((entry) => <tr key={entry.id}><td className="whitespace-nowrap px-4 py-3 text-xs text-[#78847C] dark:text-[#B1BDB4]">{new Date(entry.createdAt).toLocaleString()}</td><td className="px-4 py-3"><div className="font-semibold">{entry.user.fullName}</div><div className="text-xs text-[#78847C] dark:text-[#B1BDB4]">{entry.user.email}</div></td><td className="px-4 py-3 font-mono text-xs">{entry.action}</td><td className="px-4 py-3 text-xs">{entry.entityType.replace(/_/g, ' ')} · <span className="font-mono">{entry.entityId}</span></td></tr>)}</tbody></table></div></Card>{workspaceLogsHasMore && <div className="flex justify-center"><Button variant="outline" onClick={() => void loadMoreWorkspaceLogs()} disabled={workspaceLogsLoadingMore}>{workspaceLogsLoadingMore ? 'Loading…' : 'Load more activity'}</Button></div>}</>}
       </div>
     );
   }

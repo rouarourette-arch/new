@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Min,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -44,6 +45,12 @@ export class CreateApartmentDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @ApiPropertyOptional({ example: 850.5, description: 'Monthly rent charged to the apartment tenant, in TND' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  monthlyRent?: number | null;
 }
 
 export class UpdateApartmentDto {
@@ -70,5 +77,11 @@ export class UpdateApartmentDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @ApiPropertyOptional({ example: 850.5, description: 'Monthly rent charged to the apartment tenant, in TND' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  monthlyRent?: number | null;
 }
 

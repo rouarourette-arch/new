@@ -34,16 +34,17 @@ describe('Membership and role management (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    const register = async (name: string) => {
+    const register = async (name: string, onboardingJourney?: 'OWNER') => {
       const response = await request(app.getHttpServer()).post('/api/auth/register').send({
         fullName: `B7 ${name}`,
         email: `b7_${name.toLowerCase()}_${suffix}@example.com`,
         password: 'Password123!B7',
+        ...(onboardingJourney ? { onboardingJourney } : {}),
       }).expect(201);
       userIds.push(response.body.user.id);
       return { id: response.body.user.id as string, token: response.body.accessToken as string };
     };
-    owner = await register('Owner');
+    owner = await register('Owner', 'OWNER');
     target = await register('Target');
     manager = await register('Manager');
     outsider = await register('Outsider');
@@ -154,12 +155,13 @@ describe('Membership and role management (e2e)', () => {
     expect(otherWorkspace?.role.name).toBe('ROOMMATE');
   });
 
-  it('allows the OWNER to promote ROOMMATE to MANAGER in a Living workspace', async () => {
+  it('does not offer or allow MANAGER assignment in a Living workspace', async () => {
     const roles = await request(app.getHttpServer()).get(`/api/workspaces/${livingId}/roles`).set(auth(owner.token)).expect(200);
     const managerOption = roles.body.roles.find((role: any) => role.name === 'MANAGER');
+    expect(managerOption).toBeUndefined();
+    const managerRole = await prisma.role.findFirst({ where: { workspaceId: null, name: 'MANAGER' } });
     await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}/members/${roommateMembershipId}`)
-      .set(auth(owner.token)).send({ roleId: managerOption.id }).expect(200)
-      .expect(({ body }) => expect(body.member.role.name).toBe('MANAGER'));
+      .set(auth(owner.token)).send({ roleId: managerRole!.id }).expect(400);
   });
 
   it('lets the OWNER demote Managers to each workspace default role', async () => {
@@ -168,6 +170,10 @@ describe('Membership and role management (e2e)', () => {
     await request(app.getHttpServer()).patch(`/api/workspaces/${buildingId}/members/${residentMembershipId}`)
       .set(auth(owner.token)).send({ roleId: residentRole.id }).expect(200)
       .expect(({ body }) => expect(body.member.role.name).toBe('RESIDENT'));
+    // Model a pre-existing invalid membership to retain the OWNER's legacy
+    // demotion workflow while new Living MANAGER assignments are blocked.
+    const managerRole = await prisma.role.findFirst({ where: { workspaceId: null, name: 'MANAGER' } });
+    await prisma.membership.update({ where: { id: roommateMembershipId }, data: { roleId: managerRole!.id } });
     const livingRoles = await request(app.getHttpServer()).get(`/api/workspaces/${livingId}/roles`).set(auth(owner.token)).expect(200);
     const roommateRole = livingRoles.body.roles.find((role: any) => role.name === 'ROOMMATE');
     await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}/members/${roommateMembershipId}`)
@@ -189,6 +195,48 @@ describe('Membership and role management (e2e)', () => {
     const providerRole = await prisma.role.findFirst({ where: { workspaceId: null, name: 'PROVIDER' } });
     await request(app.getHttpServer()).patch(`/api/workspaces/${buildingId}/members/${residentMembershipId}`)
       .set(auth(owner.token)).send({ roleId: providerRole?.id }).expect(400);
+  });
+
+  it('prevents a Living MANAGER from changing or removing the OWNER, transferring ownership, or archiving the household', async () => {
+    const managerRole = await prisma.role.findFirst({ where: { workspaceId: null, name: 'MANAGER' } });
+    const roommateRole = await prisma.role.findFirst({ where: { workspaceId: null, name: 'ROOMMATE' } });
+    expect(managerRole).not.toBeNull();
+    expect(roommateRole).not.toBeNull();
+    await prisma.membership.create({ data: {
+      userId: manager.id,
+      workspaceId: livingId,
+      roleId: managerRole!.id,
+      status: 'ACTIVE',
+      joinedAt: new Date(),
+    } });
+    await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}`)
+      .set(auth(owner.token)).send({ isDiscoverable: true, allowJoinRequests: true, allowProviderAssignments: true }).expect(200);
+    const originalHousehold = await prisma.household.findUniqueOrThrow({ where: { workspaceId: livingId } });
+    await request(app.getHttpServer()).patch(`/api/households/${livingId}`)
+      .set(auth(manager.token)).send({ address: 'Manager verification address' }).expect(200);
+    expect(await prisma.household.findUniqueOrThrow({ where: { workspaceId: livingId } }).then(item => item.address)).toBe('Manager verification address');
+    await request(app.getHttpServer()).patch(`/api/households/${livingId}`)
+      .set(auth(owner.token)).send({ address: originalHousehold.address }).expect(200);
+    await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}`)
+      .set(auth(manager.token)).send({ allowJoinRequests: false }).expect(200);
+    expect(await prisma.workspace.findUniqueOrThrow({ where: { id: livingId } }).then(item => item.allowJoinRequests)).toBe(false);
+    await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}`)
+      .set(auth(owner.token)).send({ allowJoinRequests: true }).expect(200);
+    const ownerMembership = await prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId: owner.id, workspaceId: livingId } },
+    });
+    expect(ownerMembership).not.toBeNull();
+
+    await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}/members/${ownerMembership!.id}`)
+      .set(auth(manager.token)).send({ roleId: roommateRole!.id }).expect(400);
+    await request(app.getHttpServer()).patch(`/api/workspaces/${livingId}/members/${ownerMembership!.id}`)
+      .set(auth(manager.token)).send({ status: 'SUSPENDED' }).expect(400);
+    await request(app.getHttpServer()).delete(`/api/workspaces/${livingId}/members/${ownerMembership!.id}`)
+      .set(auth(manager.token)).expect(403);
+    await request(app.getHttpServer()).post(`/api/workspaces/${livingId}/transfer-ownership`)
+      .set(auth(manager.token)).send({ targetUserId: target.id }).expect(403);
+    await request(app.getHttpServer()).delete(`/api/workspaces/${livingId}`)
+      .set(auth(manager.token)).expect(403);
   });
 
   it('keeps custom roles scoped to one workspace', async () => {

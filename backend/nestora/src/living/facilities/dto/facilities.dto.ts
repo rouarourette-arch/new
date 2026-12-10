@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsDateString, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateFacilityDto {
   @ApiProperty({ description: 'Facility Name', example: 'Shared Kitchen & Dining' })
@@ -83,6 +83,7 @@ export class UpdateFacilityDto {
 export class CreateInspectionDto {
   @ApiProperty({ description: 'Status', example: 'PASSED' })
   @IsString()
+  @IsIn(['PASSED', 'ATTENTION_NEEDED', 'FAILED'])
   @IsNotEmpty()
   status: string; // 'PASSED' | 'ATTENTION_NEEDED' | 'FAILED'
 
@@ -144,8 +145,9 @@ export class UpdateReservationDto {
 
   @ApiPropertyOptional({ description: 'Status', example: 'CANCELLED' })
   @IsString()
+  @IsIn(['CANCELLED'])
   @IsOptional()
-  status?: string;
+  status?: 'CANCELLED';
 
   @ApiPropertyOptional({ description: 'Reservation Notes' })
   @IsString()

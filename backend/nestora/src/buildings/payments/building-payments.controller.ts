@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   Param,
   Post,
@@ -55,44 +54,32 @@ export class BuildingPaymentsController {
 
   @Get('payments')
   @UseGuards(PermissionsGuard)
-  @RequirePermissions('expenses:view')
+  @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'List all payments in building with optional contribution filter' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   @ApiQuery({ name: 'contributionId', required: false })
   async findAll(
     @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
     @Query('contributionId') contributionId?: string,
   ) {
-    const payments = await this.paymentsService.findAll(workspaceId, contributionId);
+    const payments = await this.paymentsService.findAll(workspaceId, contributionId, userId);
     return { payments };
   }
 
   @Get('payments/:id')
   @UseGuards(PermissionsGuard)
-  @RequirePermissions('expenses:view')
+  @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'Get single payment details' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   @ApiParam({ name: 'id', description: 'Payment ID' })
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
-  ) {
-    const payment = await this.paymentsService.findOne(workspaceId, id);
-    return { payment };
-  }
-
-  @Delete('payments/:id')
-  @UseGuards(PermissionsGuard)
-  @RequirePermissions('payments:record')
-  @ApiOperation({ summary: 'Reverse and delete a recorded payment' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  @ApiParam({ name: 'id', description: 'Payment ID' })
-  async reversePayment(
-    @Param('workspaceId') workspaceId: string,
-    @Param('id') id: string,
     @CurrentUser('id') userId: string,
   ) {
-    return this.paymentsService.reversePayment(workspaceId, id, userId);
+    const payment = await this.paymentsService.findOne(workspaceId, id, userId);
+    return { payment };
   }
 }
 

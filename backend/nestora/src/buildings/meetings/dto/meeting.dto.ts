@@ -69,6 +69,34 @@ export class CreateVoteDto {
   endDate: string;
 }
 
+export class UpdateVoteDto {
+  @ApiPropertyOptional({ description: 'Vote motion / question title' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  title?: string;
+
+  @ApiPropertyOptional({ description: 'Motion description and context' })
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional({ description: 'Voting opening date' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'Voting closing date' })
+  @IsOptional()
+  @IsDateString()
+  endDate?: string;
+
+  @ApiPropertyOptional({ description: 'Vote lifecycle status', enum: ['SCHEDULED', 'OPEN', 'CLOSED'] })
+  @IsOptional()
+  @IsIn(['SCHEDULED', 'OPEN', 'CLOSED'])
+  status?: string;
+}
+
 export class CastVoteDto {
   @ApiProperty({
     description: 'Vote ballot choice',

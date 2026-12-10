@@ -7,7 +7,8 @@ export interface WorkspaceCreationFlow {
   select: (workspaceId: string) => Promise<void>;
 }
 
-export function getWorkspaceDashboardPath(workspace: Pick<Workspace, 'type'>): string {
+export function getWorkspaceDashboardPath(workspace: Pick<Workspace, 'type' | 'role'>): string {
+  if (workspace.role === 'PROVIDER') return '/app/provider';
   return workspace.type === 'BUILDING' ? '/app/buildings' : '/app/living';
 }
 

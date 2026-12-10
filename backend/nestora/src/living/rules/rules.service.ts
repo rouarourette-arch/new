@@ -1,19 +1,34 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateHouseholdRuleDto, UpdateHouseholdRuleDto } from './dto/rules.dto.js';
+import { ContributionActionType } from '../../../../generated/prisma/client.js';
+import { ContributionPointsService } from '../contribution-points/contribution-points.service.js';
 
 @Injectable()
 export class RulesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly pointsService: ContributionPointsService;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() contributionPoints?: ContributionPointsService,
+  ) {
+    this.pointsService = contributionPoints ?? new ContributionPointsService(prisma);
+  }
 
   async create(householdId: string, authorId: string, dto: CreateHouseholdRuleDto) {
+    const title = dto.title.trim();
+    const description = dto.description.trim();
+    const category = dto.category.trim();
+    if (!title || !description || !category) {
+      throw new BadRequestException('Rule title, description, and category are required');
+    }
     const rule = await this.prisma.householdRule.create({
       data: {
         householdId,
         authorId,
-        title: dto.title.trim(),
-        description: dto.description.trim(),
-        category: dto.category.trim(),
+        title,
+        description,
+        category,
       },
       include: {
         author: { select: { id: true, fullName: true, avatar: true } },
@@ -28,6 +43,8 @@ export class RulesService {
         userId: authorId,
       },
     }).catch(() => null);
+
+    await this.prisma.auditLog.create({ data: { action: 'HOUSE_RULE_CREATED', entityType: 'HOUSE_RULE', entityId: rule.id, userId: authorId, workspaceId: householdId } });
 
     return this.findOne(householdId, rule.id, authorId);
   }
@@ -46,16 +63,18 @@ export class RulesService {
       },
     });
 
-    const totalMembers = await this.prisma.membership.count({
-      where: { workspaceId: householdId },
+    const activeMemberships = await this.prisma.membership.findMany({
+      where: { workspaceId: householdId, status: 'ACTIVE' },
+      select: { userId: true },
     });
+    const activeUserIds = new Set(activeMemberships.map((membership) => membership.userId));
 
     return rules.map((r) => ({
       ...r,
-      totalMembers: Math.max(totalMembers, 1),
-      agreedByCount: r.acknowledgments.length,
+      totalMembers: Math.max(activeMemberships.length, 1),
+      agreedByCount: r.acknowledgments.filter((acknowledgment) => activeUserIds.has(acknowledgment.userId)).length,
       hasUserAgreed: currentUserId
-        ? r.acknowledgments.some((a) => a.userId === currentUserId)
+        ? activeUserIds.has(currentUserId) && r.acknowledgments.some((a) => a.userId === currentUserId)
         : false,
     }));
   }
@@ -77,16 +96,18 @@ export class RulesService {
       throw new NotFoundException(`House rule ${id} not found in this household`);
     }
 
-    const totalMembers = await this.prisma.membership.count({
-      where: { workspaceId: householdId },
+    const activeMemberships = await this.prisma.membership.findMany({
+      where: { workspaceId: householdId, status: 'ACTIVE' },
+      select: { userId: true },
     });
+    const activeUserIds = new Set(activeMemberships.map((membership) => membership.userId));
 
     return {
       ...rule,
-      totalMembers: Math.max(totalMembers, 1),
-      agreedByCount: rule.acknowledgments.length,
+      totalMembers: Math.max(activeMemberships.length, 1),
+      agreedByCount: rule.acknowledgments.filter((acknowledgment) => activeUserIds.has(acknowledgment.userId)).length,
       hasUserAgreed: currentUserId
-        ? rule.acknowledgments.some((a) => a.userId === currentUserId)
+        ? activeUserIds.has(currentUserId) && rule.acknowledgments.some((a) => a.userId === currentUserId)
         : false,
     };
   }
@@ -94,22 +115,32 @@ export class RulesService {
   async update(householdId: string, id: string, dto: UpdateHouseholdRuleDto, currentUserId?: string) {
     await this.findOne(householdId, id);
 
+    const title = dto.title?.trim();
+    const description = dto.description?.trim();
+    const category = dto.category?.trim();
+    if (title === '' || description === '' || category === '') {
+      throw new BadRequestException('Rule title, description, and category cannot be blank');
+    }
+
     await this.prisma.householdRule.update({
       where: { id },
       data: {
-        ...(dto.title !== undefined && { title: dto.title.trim() }),
-        ...(dto.description !== undefined && { description: dto.description.trim() }),
-        ...(dto.category !== undefined && { category: dto.category.trim() }),
+        ...(title !== undefined && { title }),
+        ...(description !== undefined && { description }),
+        ...(category !== undefined && { category }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
       },
     });
 
+    if (currentUserId) await this.prisma.auditLog.create({ data: { action: 'HOUSE_RULE_UPDATED', entityType: 'HOUSE_RULE', entityId: id, userId: currentUserId, workspaceId: householdId } });
+
     return this.findOne(householdId, id, currentUserId);
   }
 
-  async delete(householdId: string, id: string) {
+  async delete(householdId: string, id: string, userId: string) {
     await this.findOne(householdId, id);
     await this.prisma.householdRule.delete({ where: { id } });
+    await this.prisma.auditLog.create({ data: { action: 'HOUSE_RULE_DELETED', entityType: 'HOUSE_RULE', entityId: id, userId, workspaceId: householdId } });
     return { success: true, message: `House rule ${id} removed` };
   }
 
@@ -130,6 +161,16 @@ export class RulesService {
       update: {
         acknowledgedAt: new Date(),
       },
+    });
+
+    await this.prisma.auditLog.create({ data: { action: 'HOUSE_RULE_ACKNOWLEDGED', entityType: 'HOUSE_RULE', entityId: id, userId, workspaceId: householdId } });
+    await this.pointsService.awardContribution({
+      householdId,
+      userId,
+      actionType: ContributionActionType.RULE_ACKNOWLEDGED,
+      entityType: 'HOUSE_RULE',
+      entityId: id,
+      idempotencyKey: `RULE_ACKNOWLEDGED:${id}:${userId}`,
     });
 
     return this.findOne(householdId, id, userId);

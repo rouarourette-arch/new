@@ -53,8 +53,8 @@ export class HouseholdMaintenanceController {
   @ApiOperation({ summary: 'List all household maintenance requests' })
   @ApiParam({ name: 'workspaceId', description: 'Household Workspace ID' })
   @ApiOkResponse({ description: 'Maintenance requests retrieved' })
-  async findAll(@Param('workspaceId') workspaceId: string) {
-    const requests = await this.maintenanceService.findAll(workspaceId);
+  async findAll(@Param('workspaceId') workspaceId: string, @CurrentUser('id') userId: string) {
+    const requests = await this.maintenanceService.findAll(workspaceId, userId);
     return { requests };
   }
 
@@ -66,8 +66,9 @@ export class HouseholdMaintenanceController {
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    const request = await this.maintenanceService.findOne(workspaceId, id);
+    const request = await this.maintenanceService.findOne(workspaceId, id, userId);
     return { request };
   }
 
@@ -79,9 +80,10 @@ export class HouseholdMaintenanceController {
   async update(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
     @Body() dto: UpdateHouseholdMaintenanceDto,
   ) {
-    const request = await this.maintenanceService.update(workspaceId, id, dto);
+    const request = await this.maintenanceService.update(workspaceId, id, dto, userId);
     return { request };
   }
 
@@ -93,7 +95,19 @@ export class HouseholdMaintenanceController {
   async delete(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.maintenanceService.delete(workspaceId, id);
+    return this.maintenanceService.delete(workspaceId, id, userId);
+  }
+
+  @Patch(':id/assignment/:assignmentId')
+  async assign(@Param('workspaceId') workspaceId: string, @Param('id') id: string, @Param('assignmentId') assignmentId: string, @CurrentUser('id') userId: string) {
+    return { request: await this.maintenanceService.assign(workspaceId, id, assignmentId, userId) };
+  }
+
+  @Post(':id/confirm-completion')
+  @ApiOperation({ summary: 'Confirm provider work and complete a household service request' })
+  async confirmCompletion(@Param('workspaceId') workspaceId: string, @Param('id') id: string, @CurrentUser('id') userId: string) {
+    return { request: await this.maintenanceService.confirmCompletion(workspaceId, id, userId) };
   }
 }

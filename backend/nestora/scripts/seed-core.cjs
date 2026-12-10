@@ -37,6 +37,8 @@ const PERMISSIONS = [
   { code: 'interventions:assign', description: 'Assign interventions to service providers' },
   { code: 'interventions:update', description: 'Update intervention progress and completion' },
   { code: 'maintenance:close', description: 'Close resolved maintenance requests' },
+  { code: 'living:maintenance:view_assigned', description: 'View household maintenance requests assigned to this provider' },
+  { code: 'living:maintenance:update_assigned', description: 'Update status of assigned household maintenance requests' },
   // Content & Governance
   { code: 'announcements:publish', description: 'Create and publish announcements' },
   { code: 'documents:manage', description: 'Upload and organize building documents' },
@@ -65,7 +67,7 @@ const DEFAULT_ROLES = [
     name: 'OWNER',
     description: 'Workspace Owner with full administrative control',
     isCustom: false,
-    permissions: PERMISSIONS.map(p => p.code).filter(c => !c.startsWith('admin:')),
+    permissions: PERMISSIONS.map(p => p.code).filter(c => !c.startsWith('admin:') && !c.startsWith('living:maintenance:')),
   },
   {
     name: 'MANAGER',
@@ -89,7 +91,7 @@ const DEFAULT_ROLES = [
       'workspace:view', 'members:view',
       'expenses:view', 'payments:record',
       'maintenance:submit', 'maintenance:view', 'interventions:read',
-      'announcements:publish', 'documents:manage', 'votes:participate'
+      'documents:manage', 'votes:participate'
     ],
   },
   {
@@ -170,6 +172,19 @@ async function seed() {
         }
       }
     }
+    const providerRole = DEFAULT_ROLES.find(role => role.name === 'PROVIDER');
+    const providerPermissionIds = providerRole.permissions.map(code => permissionMap.get(code)).filter(Boolean);
+    await client.query(
+      `DELETE FROM "_PermissionToRole"
+       WHERE "B" = (SELECT id FROM roles WHERE "workspaceId" IS NULL AND name = 'PROVIDER')
+       AND NOT ("A" = ANY($1::uuid[]))`,
+      [providerPermissionIds],
+    );
+    await client.query(
+      `DELETE FROM "_PermissionToRole"
+       WHERE "B" = (SELECT id FROM roles WHERE "workspaceId" IS NULL AND name = 'OWNER')
+       AND "A" IN (SELECT id FROM permissions WHERE code LIKE 'living:maintenance:%')`,
+    );
     console.log('Default roles and permissions linked.');
 
     // 3. Seed Default Platform Admin User

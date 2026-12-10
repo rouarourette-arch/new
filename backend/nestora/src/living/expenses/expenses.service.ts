@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -30,26 +31,30 @@ export class ExpensesService {
       throw new NotFoundException(`Household ${householdId} not found`);
     }
 
+    if (dto.creationRequestId) {
+      const existing = await this.prisma.householdExpense.findUnique({
+        where: { creationRequestId: dto.creationRequestId },
+        include: {
+          createdBy: { select: { id: true, fullName: true } },
+          shares: { include: { user: { select: { id: true, fullName: true, email: true } } } },
+          debts: { include: { debtor: { select: { id: true, fullName: true } }, creditor: { select: { id: true, fullName: true } } } },
+        },
+      });
+      if (existing) {
+        if (existing.householdId !== householdId || existing.createdById !== currentUserId) {
+          throw new ConflictException('This expense request ID has already been used');
+        }
+        return this.withPaymentStatus(existing);
+      }
+    }
+
     const payerId = dto.payerUserId || currentUserId;
 
-    // Validate all participants and payer belong to household
-    const requiredUserIds = Array.from(
-      new Set([...dto.participants.map((p) => p.userId), payerId]),
+    await this.validateActiveHouseholdMembers(
+      this.prisma,
+      householdId,
+      [...dto.participants.map((p) => p.userId), payerId],
     );
-
-    const activeMembers = await this.prisma.membership.findMany({
-      where: {
-        workspaceId: householdId,
-        userId: { in: requiredUserIds },
-        status: 'ACTIVE',
-      },
-    });
-
-    if (activeMembers.length !== requiredUserIds.length) {
-      throw new BadRequestException(
-        'Payer and all participants must have an active membership in this household',
-      );
-    }
 
     // Calculate shares using SplitEngine
     const shares = SplitEngine.calculateShares(
@@ -68,6 +73,8 @@ export class ExpensesService {
           category: dto.category.trim().toUpperCase(),
           expenseDate: dto.expenseDate ? new Date(dto.expenseDate) : new Date(),
           householdId,
+          createdById: currentUserId,
+          ...(dto.creationRequestId ? { creationRequestId: dto.creationRequestId } : {}),
         },
       });
 
@@ -88,6 +95,8 @@ export class ExpensesService {
         if (!isPayer && Number(share.shareAmount) > 0) {
           await tx.debt.create({
             data: {
+              householdId,
+              source: 'EXPENSE',
               expenseId: expense.id,
               debtorId: share.userId,
               creditorId: payerId,
@@ -110,9 +119,12 @@ export class ExpensesService {
         },
       });
 
-      return tx.householdExpense.findUnique({
+      const createdExpense = await tx.householdExpense.findUnique({
         where: { id: expense.id },
         include: {
+          createdBy: {
+            select: { id: true, fullName: true },
+          },
           shares: {
             include: {
               user: {
@@ -128,6 +140,7 @@ export class ExpensesService {
           },
         },
       });
+      return createdExpense ? this.withPaymentStatus(createdExpense) : createdExpense;
     });
   }
 
@@ -153,9 +166,12 @@ export class ExpensesService {
         : {}),
     };
 
-    return this.prisma.householdExpense.findMany({
+    const expenses = await this.prisma.householdExpense.findMany({
       where,
       include: {
+        createdBy: {
+          select: { id: true, fullName: true },
+        },
         shares: {
           include: {
             user: {
@@ -176,6 +192,7 @@ export class ExpensesService {
       },
       orderBy: { expenseDate: 'desc' },
     });
+    return expenses.map((expense) => this.withPaymentStatus(expense));
   }
 
   /**
@@ -188,6 +205,9 @@ export class ExpensesService {
         householdId,
       },
       include: {
+        createdBy: {
+          select: { id: true, fullName: true },
+        },
         shares: {
           include: {
             user: {
@@ -209,7 +229,7 @@ export class ExpensesService {
       throw new NotFoundException(`Expense ${expenseId} not found`);
     }
 
-    return expense;
+    return this.withPaymentStatus(expense);
   }
 
   /**
@@ -220,7 +240,7 @@ export class ExpensesService {
     expenseId: string,
     currentUserId: string,
     dto: UpdateExpenseDto,
-    isPlatformAdmin = false,
+    canEditAll = false,
   ) {
     const expense = await this.prisma.householdExpense.findFirst({
       where: { id: expenseId, householdId },
@@ -231,34 +251,68 @@ export class ExpensesService {
       throw new NotFoundException(`Expense ${expenseId} not found`);
     }
 
+    if (!canEditAll && expense.createdById !== currentUserId) {
+      throw new ForbiddenException('You can only edit expenses you created');
+    }
+
+    const financialChangeRequested =
+      dto.amount !== undefined ||
+      dto.payerUserId !== undefined ||
+      dto.participants !== undefined ||
+      dto.splitMethod !== undefined;
+
+    if (financialChangeRequested) {
+      const financialFields: Array<[string, unknown]> = [
+        ['amount', dto.amount],
+        ['payerUserId', dto.payerUserId],
+        ['participants', dto.participants],
+        ['splitMethod', dto.splitMethod],
+      ];
+      const missingFinancialFields = financialFields
+        .filter(([, value]) => value === undefined)
+        .map(([name]) => name);
+
+      if (missingFinancialFields.length > 0) {
+        throw new BadRequestException(
+          `Financial expense updates require a complete split: ${missingFinancialFields.join(', ')} must be provided`,
+        );
+      }
+    }
+
     // Check if any debt has recorded settlements
     const hasSettlements = expense.debts.some((d) => d.settlements.length > 0);
-    if (hasSettlements && (dto.amount || dto.participants || dto.splitMethod)) {
+    if (hasSettlements && financialChangeRequested) {
       throw new BadRequestException(
         'Cannot modify amounts or participants for an expense that already has recorded settlements',
       );
     }
 
     return this.prisma.$transaction(async (tx) => {
-      let finalAmount = Number(expense.amount);
-      if (dto.amount !== undefined) {
-        finalAmount = dto.amount;
-      }
+      // Any change to amount, payer, split method, or participants replaces the
+      // full financial allocation. Validate membership before changing records.
+      if (financialChangeRequested) {
+        const finalAmount = dto.amount!;
+        const payerId = dto.payerUserId!;
+        const participants = dto.participants!;
+        const splitMethod = dto.splitMethod!;
 
-      // If financial parameters changed, recompute shares & debts
-      if (dto.participants && dto.splitMethod) {
-        const payerId = dto.payerUserId || currentUserId;
+        await this.validateActiveHouseholdMembers(
+          tx,
+          householdId,
+          [...participants.map((p) => p.userId), payerId],
+        );
 
-        // Delete old debts and shares
-        await tx.debt.deleteMany({ where: { expenseId } });
-        await tx.expenseShare.deleteMany({ where: { expenseId } });
-
-        // Calculate new shares
+        // Calculate first so invalid allocations cannot touch existing records.
         const shares = SplitEngine.calculateShares(
           finalAmount,
-          dto.splitMethod,
-          dto.participants,
+          splitMethod,
+          participants,
         );
+
+        // The settlement check above protects existing settlement history.
+        // These replacements and the expense update share one transaction.
+        await tx.debt.deleteMany({ where: { expenseId } });
+        await tx.expenseShare.deleteMany({ where: { expenseId } });
 
         for (const share of shares) {
           const isPayer = share.userId === payerId;
@@ -275,6 +329,8 @@ export class ExpensesService {
           if (!isPayer && Number(share.shareAmount) > 0) {
             await tx.debt.create({
               data: {
+                householdId,
+                source: 'EXPENSE',
                 expenseId,
                 debtorId: share.userId,
                 creditorId: payerId,
@@ -302,8 +358,22 @@ export class ExpensesService {
           ...(dto.expenseDate ? { expenseDate: new Date(dto.expenseDate) } : {}),
         },
         include: {
-          shares: true,
-          debts: true,
+          createdBy: {
+            select: { id: true, fullName: true },
+          },
+          shares: {
+            include: {
+              user: {
+                select: { id: true, fullName: true, email: true },
+              },
+            },
+          },
+          debts: {
+            include: {
+              debtor: { select: { id: true, fullName: true } },
+              creditor: { select: { id: true, fullName: true } },
+            },
+          },
         },
       });
 
@@ -317,8 +387,87 @@ export class ExpensesService {
         },
       });
 
-      return updated;
+      return this.withPaymentStatus(updated);
     });
+  }
+
+  private withPaymentStatus<T extends { shares: any[]; debts: any[] }>(expense: T) {
+    const debtRecords = expense.debts ?? [];
+    const shares = (expense.shares ?? []).map((share) => {
+      const debt = debtRecords.find((item) => item.debtorId === share.userId);
+      const shareAmount = Number(share.shareAmount);
+      const debtAmount = debt ? Number(debt.amount) : 0;
+      const remainingAmount = debt ? Number(debt.remainingAmount) : 0;
+      const paidAmount = debt
+        ? Math.max(0, Math.round((debtAmount - remainingAmount) * 100) / 100)
+        : Number(share.isPaid ? share.shareAmount : 0);
+      const paymentStatus = debt
+        ? remainingAmount <= 0
+          ? 'PAID'
+          : paidAmount > 0
+            ? 'PARTIALLY_PAID'
+            : 'UNPAID'
+        : share.isPaid
+          ? 'PAID'
+          : 'UNPAID';
+
+      return {
+        ...share,
+        debtId: debt?.id ?? null,
+        paymentStatus,
+        paidAmount,
+        remainingAmount: debt ? remainingAmount : 0,
+      };
+    });
+    const paymentStatus = debtRecords.length === 0
+      ? 'PAID'
+      : debtRecords.every((debt) => Number(debt.remainingAmount) <= 0)
+        ? 'PAID'
+        : debtRecords.some((debt) => Number(debt.remainingAmount) < Number(debt.amount))
+          ? 'PARTIALLY_PAID'
+          : 'UNPAID';
+
+    return { ...expense, shares, paymentStatus };
+  }
+
+  private async validateActiveHouseholdMembers(
+    client: Pick<PrismaService, 'membership'>,
+    householdId: string,
+    userIds: string[],
+  ) {
+    const requiredUserIds = Array.from(new Set(userIds));
+    const activeMembers = await client.membership.findMany({
+      where: {
+        workspaceId: householdId,
+        userId: { in: requiredUserIds },
+        status: 'ACTIVE',
+      },
+      include: {
+        role: true,
+      },
+    });
+
+    if (activeMembers.length !== requiredUserIds.length) {
+      throw new BadRequestException(
+        'Payer and all participants must have an active membership in this household',
+      );
+    }
+
+    const providerMember = activeMembers.find((m) => m.role?.name === 'PROVIDER');
+    if (providerMember) {
+      throw new BadRequestException(
+        'PROVIDER members cannot be selected as payer or participant in household expenses',
+      );
+    }
+
+    const ineligibleMember = activeMembers.find(
+      (m) => m.role?.name && !['OWNER', 'ROOMMATE'].includes(m.role.name),
+    );
+    if (ineligibleMember) {
+      throw new BadRequestException(
+        'Payer and all participants must be eligible household members (OWNER or ROOMMATE)',
+      );
+    }
   }
 
   /**
@@ -328,8 +477,15 @@ export class ExpensesService {
     householdId: string,
     expenseId: string,
     currentUserId: string,
-    isPlatformAdmin = false,
   ) {
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId: currentUserId, workspaceId: householdId } },
+      include: { role: { select: { name: true } } },
+    });
+    if (membership?.status !== 'ACTIVE' || membership.role.name !== 'OWNER') {
+      throw new ForbiddenException('Only an active household owner can delete expenses');
+    }
+
     const expense = await this.prisma.householdExpense.findFirst({
       where: { id: expenseId, householdId },
       include: { debts: { include: { settlements: true } } },

@@ -6,6 +6,7 @@
  */
 
 import { apiClient } from './apiClient';
+import { filterPermissionsForWorkspace } from './workspacePermissionApplicability';
 import {
   Workspace,
   WorkspaceMember,
@@ -186,6 +187,9 @@ function mapWorkspace(workspace: ApiRecord): Workspace {
     ...(typeof workspace.description === 'string'
       ? { description: workspace.description }
       : {}),
+    ...(typeof workspace.isDiscoverable === 'boolean' ? { isDiscoverable: workspace.isDiscoverable } : {}),
+    ...(typeof workspace.allowJoinRequests === 'boolean' ? { allowJoinRequests: workspace.allowJoinRequests } : {}),
+    ...(typeof workspace.allowProviderAssignments === 'boolean' ? { allowProviderAssignments: workspace.allowProviderAssignments } : {}),
     ...(typeof unitsCount === 'number' ? { unitsCount } : {}),
     ...(typeof membersCount === 'number' ? { membersCount } : {}),
     ...(activeSince ? { activeSince } : {}),
@@ -300,6 +304,24 @@ export interface WorkspaceInvitationSummary {
   expiresAt: string | null;
 }
 
+export interface WorkspaceAuditRecord {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  createdAt: string;
+  user: { id: string; fullName: string; email: string };
+  workspace: { id: string; name: string } | null;
+}
+
+export interface WorkspaceAuditPage {
+  items: WorkspaceAuditRecord[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 const INVITATION_STATUSES = new Set<InvitationStatus>(['PENDING', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'REVOKED']);
 
 function mapInvitationPreview(value: unknown): BackendInvitationResponse {
@@ -375,6 +397,42 @@ function isAllowedInvitationRoleName(name: string): boolean {
 }
 
 export const workspaceService = {
+  async getWorkspaceAuditLogs(workspaceId: string, page = 1, limit = 50): Promise<WorkspaceAuditPage> {
+    const response = await apiClient.get<{
+      items: ApiRecord[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }>(`/workspaces/${encodeURIComponent(workspaceId)}/audit-logs`, { params: { page, limit } });
+    if (!Array.isArray(response.items)) throw new Error('Invalid workspace activity response.');
+    const items = response.items.map((item): WorkspaceAuditRecord => {
+      const user = item.user as ApiRecord | undefined;
+      if (!item.id || typeof item.action !== 'string' || typeof item.entityType !== 'string' || typeof item.entityId !== 'string' || typeof item.createdAt !== 'string' || !user || typeof user.id !== 'string' || typeof user.fullName !== 'string' || typeof user.email !== 'string') {
+        throw new Error('The backend returned an incomplete activity record.');
+      }
+      const workspace = item.workspace as ApiRecord | null | undefined;
+      return {
+        id: String(item.id),
+        action: item.action,
+        entityType: item.entityType,
+        entityId: item.entityId,
+        createdAt: item.createdAt,
+        user: { id: user.id, fullName: user.fullName, email: user.email },
+        workspace: workspace && typeof workspace.id === 'string' && typeof workspace.name === 'string'
+          ? { id: workspace.id, name: workspace.name }
+          : null,
+      };
+    });
+    return {
+      items,
+      total: Number(response.total) || 0,
+      page: Number(response.page) || page,
+      limit: Number(response.limit) || limit,
+      totalPages: Number(response.totalPages) || 1,
+    };
+  },
+
   async getWorkspaces(): Promise<Workspace[]> {
     const res = await apiClient.get<{ workspaces: ApiRecord[] }>(
       '/workspaces',
@@ -468,11 +526,18 @@ export const workspaceService = {
           ? { permissions: member.role.permissions }
           : {}),
         status: mapMemberStatus(member.status),
+        ...(typeof member.contributionPoints === 'number' ? { contributionPoints: member.contributionPoints } : {}),
 
         ...(typeof fullName === 'string' ? { name: fullName } : {}),
         ...(typeof user.avatar === 'string' ? { avatarUrl: user.avatar } : {}),
         ...(joinedDate ? { joinedDate } : {}),
         ...(typeof user.phone === 'string' ? { phone: user.phone } : {}),
+        ...(user.emergencyContactName || user.emergencyContactRelation || user.emergencyContactPhone ? { emergencyContact: {
+          name: user.emergencyContactName ?? null,
+          relation: user.emergencyContactRelation ?? null,
+          phone: user.emergencyContactPhone ?? null,
+        } } : {}),
+        ...(typeof fullName === 'string' ? { firstName: fullName.trim().split(/\s+/)[0] ?? '', lastName: fullName.trim().split(/\s+/).slice(1).join(' ') } : {}),
       };
     });
   },
@@ -508,10 +573,10 @@ export const workspaceService = {
     return res.roles.map(mapWorkspaceRole).filter((role) => isAllowedInvitationRoleName(role.name));
   },
 
-  async getPermissions(): Promise<WorkspacePermission[]> {
+  async getPermissions(workspaceType: WorkspaceType): Promise<WorkspacePermission[]> {
     const response = await apiClient.get<{ permissions: ApiRecord[] }>('/permissions');
     if (!Array.isArray(response.permissions)) throw new Error('Invalid permissions response from the backend.');
-    return response.permissions.map((permission) => {
+    const permissions = response.permissions.map((permission) => {
       if (typeof permission.id !== 'string' || typeof permission.code !== 'string') {
         throw new Error('The backend returned an incomplete permission.');
       }
@@ -521,6 +586,7 @@ export const workspaceService = {
         description: typeof permission.description === 'string' ? permission.description : null,
       };
     });
+    return filterPermissionsForWorkspace(permissions, workspaceType);
   },
 
   async inviteMember(
@@ -626,6 +692,9 @@ export const workspaceService = {
       address?: string;
       city?: string;
       numberOfFloors?: number;
+      isDiscoverable?: boolean;
+      allowJoinRequests?: boolean;
+      allowProviderAssignments?: boolean;
     },
   ): Promise<Workspace> {
     const res = await apiClient.patch<{ workspace: ApiRecord }>(

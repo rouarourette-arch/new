@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { UpdateSettingsDto } from './dto/update-settings.dto.js';
@@ -24,6 +24,17 @@ export class UsersService {
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
+    if (dto.avatar?.startsWith('data:')) {
+      const image = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dto.avatar);
+      if (!image) throw new BadRequestException('Profile photo must be a valid PNG, JPEG, or WebP image.');
+      const bytes = Buffer.from(image[2], 'base64');
+      const validSignature = image[1] === 'png'
+        ? bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        : image[1] === 'jpeg'
+          ? bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+          : bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+      if (!validSignature) throw new BadRequestException('Profile photo contents do not match the selected image format.');
+    }
     const existingUser = await this.prisma.user.findUnique({
       where: { id: userId },
     });
@@ -56,6 +67,9 @@ export class UsersService {
         ...(calculatedFullName ? { fullName: calculatedFullName } : {}),
         ...(dto.phone !== undefined ? { phone: dto.phone.trim() || null } : {}),
         ...(dto.avatar !== undefined ? { avatar: dto.avatar.trim() || null } : {}),
+        ...(dto.emergencyContactName !== undefined ? { emergencyContactName: dto.emergencyContactName.trim() || null } : {}),
+        ...(dto.emergencyContactRelation !== undefined ? { emergencyContactRelation: dto.emergencyContactRelation.trim() || null } : {}),
+        ...(dto.emergencyContactPhone !== undefined ? { emergencyContactPhone: dto.emergencyContactPhone.trim() || null } : {}),
       },
       include: {
         accountSettings: true,
@@ -87,6 +101,8 @@ export class UsersService {
           theme: 'system',
           emailNotifications: true,
           pushNotifications: true,
+          billReminders: true,
+          reminderNotifications: true,
         },
       });
     }
@@ -104,6 +120,8 @@ export class UsersService {
         ...(dto.theme !== undefined ? { theme: dto.theme } : {}),
         ...(dto.emailNotifications !== undefined ? { emailNotifications: dto.emailNotifications } : {}),
         ...(dto.pushNotifications !== undefined ? { pushNotifications: dto.pushNotifications } : {}),
+        ...(dto.billReminders !== undefined ? { billReminders: dto.billReminders } : {}),
+        ...(dto.reminderNotifications !== undefined ? { reminderNotifications: dto.reminderNotifications } : {}),
       },
     });
 
@@ -116,6 +134,9 @@ export class UsersService {
     email: string;
     phone: string | null;
     avatar: string | null;
+    emergencyContactName: string | null;
+    emergencyContactRelation: string | null;
+    emergencyContactPhone: string | null;
     createdAt: Date;
     isActive: boolean;
     accountSettings?: unknown;
@@ -127,6 +148,11 @@ export class UsersService {
       email: user.email,
       phone: user.phone,
       avatar: user.avatar,
+      emergencyContact: {
+        name: user.emergencyContactName,
+        relation: user.emergencyContactRelation,
+        phone: user.emergencyContactPhone,
+      },
       createdAt: user.createdAt,
       isActive: user.isActive,
       accountSettings: user.accountSettings,

@@ -46,6 +46,11 @@ export class ParticipantShareDto {
 }
 
 export class CreateExpenseDto {
+  @ApiPropertyOptional({ description: 'Stable client request ID used to safely retry expense creation' })
+  @IsOptional()
+  @IsUUID()
+  creationRequestId?: string;
+
   @ApiProperty({
     example: 'Weekly Supermarket Haul',
     description: 'Title of the shared expense',

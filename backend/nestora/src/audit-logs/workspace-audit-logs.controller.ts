@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../common/guards/workspace.guard.js';
 import { PermissionsGuard } from '../common/guards/permissions.guard.js';
 import { RequirePermissions } from '../common/decorators/require-permissions.decorator.js';
+import { WorkspaceOwnerGuard } from '../common/guards/workspace-owner.guard.js';
 
 @ApiTags('Audit Logs')
 @ApiBearerAuth()
@@ -28,7 +29,7 @@ export class WorkspaceAuditLogsController {
   constructor(private readonly auditLogsService: AuditLogsService) {}
 
   @Get()
-  @UseGuards(PermissionsGuard)
+  @UseGuards(PermissionsGuard, WorkspaceOwnerGuard)
   @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'Query workspace audit trail with filters and pagination' })
   @ApiParam({ name: 'workspaceId', description: 'Workspace ID' })

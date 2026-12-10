@@ -19,7 +19,7 @@ import {
 } from '@nestjs/swagger';
 import { ShoppingService } from './shopping.service.js';
 import { CreateShoppingListDto } from './dto/create-shopping-list.dto.js';
-import { CreateShoppingItemDto, UpdateShoppingItemDto } from './dto/create-shopping-item.dto.js';
+import { CreateShoppingItemDto, ReviewShoppingItemDto, UpdateShoppingItemDto } from './dto/create-shopping-item.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
 import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
@@ -161,6 +161,19 @@ export class ShoppingController {
       dto,
     );
     return { item };
+  }
+
+  @Patch(':listId/items/:itemId/review')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('shopping:manage')
+  async reviewItem(
+    @Param('workspaceId') workspaceId: string,
+    @Param('listId') listId: string,
+    @Param('itemId') itemId: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: ReviewShoppingItemDto,
+  ) {
+    return { item: await this.shoppingService.reviewItem(workspaceId, listId, itemId, userId, body.approve) };
   }
 
   @Delete(':listId/items/:itemId')

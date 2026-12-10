@@ -24,6 +24,7 @@ export class HouseholdsService {
             name: true,
             description: true,
             status: true,
+            timezone: true,
             createdAt: true,
           },
         },
@@ -44,6 +45,10 @@ export class HouseholdsService {
     if (!household) {
       throw new NotFoundException(`Household ${householdId} not found`);
     }
+
+    const membership = await this.prisma.membership.findUnique({ where: { userId_workspaceId: { userId, workspaceId: householdId } }, include: { role: true } });
+    if (!membership || membership.status !== 'ACTIVE') throw new ForbiddenException('Active household membership is required');
+    if (membership.role.name === 'PROVIDER') throw new ForbiddenException('Providers cannot access household administration details');
 
     // Get active members count
     const memberCount = await this.prisma.membership.count({
@@ -79,6 +84,21 @@ export class HouseholdsService {
 
     if (!household) {
       throw new NotFoundException(`Household ${householdId} not found`);
+    }
+
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId, workspaceId: householdId } },
+      include: { role: { include: { permissions: true } } },
+    });
+    if (!membership || membership.status !== 'ACTIVE') {
+      throw new ForbiddenException('Active household membership is required');
+    }
+    const canEdit = membership.role.name === 'OWNER' ||
+      (membership.role.name !== 'PROVIDER' && membership.role.permissions.some(
+        (permission) => permission.code === 'workspace:edit',
+      ));
+    if (!canEdit) {
+      throw new ForbiddenException('You are not authorized to edit this household');
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -149,6 +169,9 @@ export class HouseholdsService {
             email: true,
             avatar: true,
             phone: true,
+            emergencyContactName: true,
+            emergencyContactRelation: true,
+            emergencyContactPhone: true,
           },
         },
         role: {

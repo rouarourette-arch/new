@@ -64,6 +64,20 @@ describe('workspace member and role contracts', () => {
     expect(member).toMatchObject({ name: 'Roster Member', status: 'ACTIVE', permissions: ['members:view', 'tasks:view'] });
   });
 
+  it('maps persisted profile photo and emergency contact data for the roommate roster', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ members: [{
+      id: 'membership-1', userId: 'user-1', status: 'ACTIVE', user: {
+        fullName: 'Nadia Ben Ali', email: 'nadia@example.test', avatar: 'data:image/jpeg;base64,abc', phone: '+21600000000',
+        emergencyContactName: 'Sam Ben Ali', emergencyContactRelation: 'Sibling', emergencyContactPhone: '+21600000001',
+      }, role: { name: 'ROOMMATE', permissions: ['members:view'] },
+    }] });
+    const [member] = await workspaceService.getMembers('workspace-1');
+    expect(member).toMatchObject({
+      firstName: 'Nadia', lastName: 'Ben Ali', avatarUrl: 'data:image/jpeg;base64,abc',
+      phone: '+21600000000', emergencyContact: { name: 'Sam Ben Ali', relation: 'Sibling', phone: '+21600000001' },
+    });
+  });
+
   it('removes by verified membership endpoint and relies on the refreshed list to show LEFT', async () => {
     vi.mocked(apiClient.delete).mockResolvedValue({ message: 'Member successfully removed from workspace' });
     await workspaceService.removeMember('workspace-1', 'membership-1');
@@ -76,5 +90,22 @@ describe('workspace member and role contracts', () => {
     expect(getWorkspaceMemberCapabilities('WORKSPACE_MANAGER', ['members:invite', 'roles:assign'])).toMatchObject({ canInvite: true, canAssignRoles: false, canUpdateStatus: false, canRemoveMembers: false });
     expect(getWorkspaceMemberCapabilities('WORKSPACE_MANAGER', ['members:update_status', 'roles:assign'])).toMatchObject({ canAssignRoles: true, canUpdateStatus: true });
     expect(getWorkspaceMemberCapabilities('RESIDENT')).toMatchObject({ canInvite: false, canAssignRoles: false, canUpdateStatus: false, canRemoveMembers: false });
+  });
+
+  it('limits the workspace permission catalog to applicable codes and keeps shared permissions', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ permissions: [
+      { id: '1', code: 'workspace:view' },
+      { id: '2', code: 'maintenance:view' },
+      { id: '3', code: 'tasks:create' },
+      { id: '4', code: 'admin:configure' },
+    ] });
+    await expect(workspaceService.getPermissions('LIVING')).resolves.toEqual([
+      { id: '1', code: 'workspace:view', description: null },
+      { id: '3', code: 'tasks:create', description: null },
+    ]);
+    await expect(workspaceService.getPermissions('BUILDING')).resolves.toEqual([
+      { id: '1', code: 'workspace:view', description: null },
+      { id: '2', code: 'maintenance:view', description: null },
+    ]);
   });
 });

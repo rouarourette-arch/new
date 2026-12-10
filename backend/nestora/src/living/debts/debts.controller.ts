@@ -19,6 +19,8 @@ import {
 } from '@nestjs/swagger';
 import { DebtsService } from './debts.service.js';
 import { CreateSettlementDto } from '../expenses/dto/create-settlement.dto.js';
+import { CreateManualDebtDto } from './dto/create-manual-debt.dto.js';
+import { RejectSettlementDto } from './dto/reject-settlement.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
 import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
@@ -44,16 +46,31 @@ export class DebtsController {
   @ApiOkResponse({ description: 'List of debts retrieved' })
   async findAll(
     @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
     @Query('status') status?: string,
     @Query('debtorId') debtorId?: string,
     @Query('creditorId') creditorId?: string,
   ) {
-    const debts = await this.debtsService.findAll(workspaceId, {
+    const debts = await this.debtsService.findAll(workspaceId, userId, {
       status,
       debtorId,
       creditorId,
     });
     return { debts };
+  }
+
+  @Post()
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('expenses:create')
+  @ApiOperation({ summary: 'Create a direct household debt without an expense' })
+  @ApiCreatedResponse({ description: 'Manual debt created' })
+  async createManual(
+    @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: CreateManualDebtDto,
+  ) {
+    const debt = await this.debtsService.createManualDebt(workspaceId, userId, dto);
+    return { debt };
   }
 
   @Get('summary')
@@ -81,8 +98,11 @@ export class DebtsController {
   @ApiOperation({ summary: 'List all settlements recorded in the household' })
   @ApiParam({ name: 'workspaceId', description: 'Household Workspace ID' })
   @ApiOkResponse({ description: 'List of settlements retrieved' })
-  async findAllSettlements(@Param('workspaceId') workspaceId: string) {
-    const settlements = await this.debtsService.findAllSettlements(workspaceId);
+  async findAllSettlements(
+    @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    const settlements = await this.debtsService.findAllSettlements(workspaceId, userId);
     return { settlements };
   }
 
@@ -96,8 +116,9 @@ export class DebtsController {
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    const debt = await this.debtsService.findOne(workspaceId, id);
+    const debt = await this.debtsService.findOne(workspaceId, id, userId);
     return { debt };
   }
 
@@ -123,6 +144,35 @@ export class DebtsController {
       dto,
     );
     return result;
+  }
+
+  @Post(':id/settlements/:settlementId/confirm')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('payments:record')
+  @ApiOperation({ summary: 'Confirm a debtor-submitted payment (creditor only)' })
+  @ApiCreatedResponse({ description: 'Payment confirmed and debt balance updated once' })
+  async confirmSettlement(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') debtId: string,
+    @Param('settlementId') settlementId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.debtsService.decideSettlement(workspaceId, debtId, settlementId, userId, 'CONFIRMED');
+  }
+
+  @Post(':id/settlements/:settlementId/reject')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('payments:record')
+  @ApiOperation({ summary: 'Reject a debtor-submitted payment (creditor only)' })
+  @ApiCreatedResponse({ description: 'Payment rejected without changing debt balances' })
+  async rejectSettlement(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') debtId: string,
+    @Param('settlementId') settlementId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: RejectSettlementDto,
+  ) {
+    return this.debtsService.decideSettlement(workspaceId, debtId, settlementId, userId, 'REJECTED', dto.reason);
   }
 }
 

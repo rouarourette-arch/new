@@ -3,20 +3,34 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateTaskDto } from './dto/create-task.dto.js';
 import { UpdateTaskDto } from './dto/update-task.dto.js';
-import { TaskStatus } from '../../../../generated/prisma/client.js';
+import { ContributionActionType, TaskStatus } from '../../../../generated/prisma/client.js';
+import { ContributionPointsService } from '../contribution-points/contribution-points.service.js';
 
 @Injectable()
 export class TasksService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly pointsService: ContributionPointsService;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() contributionPoints?: ContributionPointsService,
+  ) {
+    this.pointsService = contributionPoints ?? new ContributionPointsService(prisma);
+  }
 
   /**
    * Create a new household chore or task with multiple assignees
    */
-  async create(householdId: string, currentUserId: string, dto: CreateTaskDto) {
+  async create(
+    householdId: string,
+    currentUserId: string,
+    dto: CreateTaskDto,
+    permissions: readonly string[] = [],
+  ) {
     const household = await this.prisma.household.findUnique({
       where: { workspaceId: householdId },
     });
@@ -31,6 +45,11 @@ export class TasksService {
       ...(dto.assignedUserId ? [dto.assignedUserId] : []),
     ];
     const targetAssigneeIds = Array.from(new Set(rawAssignees));
+
+    // Creating a task does not implicitly grant assignment-management access.
+    if (targetAssigneeIds.length > 0 && !this.hasPermission(permissions, 'tasks:assign')) {
+      throw new ForbiddenException('Missing required permission: tasks:assign');
+    }
 
     // Validate that ALL assignees are ACTIVE members of this household
     if (targetAssigneeIds.length > 0) {
@@ -152,6 +171,7 @@ export class TasksService {
     taskId: string,
     currentUserId: string,
     dto: UpdateTaskDto,
+    permissions: readonly string[] = [],
   ) {
     const task = await this.prisma.task.findFirst({
       where: { id: taskId, householdId },
@@ -168,6 +188,22 @@ export class TasksService {
       newAssigneeIds = Array.from(new Set(dto.assignedUserIds));
     } else if (dto.assignedUserId !== undefined) {
       newAssigneeIds = dto.assignedUserId ? [dto.assignedUserId] : [];
+    }
+
+    if (
+      dto.status !== undefined &&
+      dto.status !== task.status &&
+      !this.hasPermission(permissions, 'tasks:update_status')
+    ) {
+      throw new ForbiddenException('Missing required permission: tasks:update_status');
+    }
+
+    if (
+      newAssigneeIds !== undefined &&
+      !this.sameIds(task.assignees.map((assignee) => assignee.id), newAssigneeIds) &&
+      !this.hasPermission(permissions, 'tasks:assign')
+    ) {
+      throw new ForbiddenException('Missing required permission: tasks:assign');
     }
 
     // Validate active membership for all new assignees
@@ -244,6 +280,20 @@ export class TasksService {
         },
       });
 
+      if (dto.status === TaskStatus.COMPLETED && task.status !== TaskStatus.COMPLETED) {
+        await this.pointsService.awardContribution(
+          {
+            householdId,
+            userId: currentUserId,
+            actionType: ContributionActionType.TASK_COMPLETED,
+            entityType: 'TASK',
+            entityId: taskId,
+            idempotencyKey: `TASK_COMPLETED:${taskId}`,
+          },
+          tx,
+        );
+      }
+
       return updated;
     });
   }
@@ -284,6 +334,17 @@ export class TasksService {
       },
     });
 
+    if (status === TaskStatus.COMPLETED && task.status !== TaskStatus.COMPLETED) {
+      await this.pointsService.awardContribution({
+        householdId,
+        userId: currentUserId,
+        actionType: ContributionActionType.TASK_COMPLETED,
+        entityType: 'TASK',
+        entityId: taskId,
+        idempotencyKey: `TASK_COMPLETED:${taskId}`,
+      });
+    }
+
     return updated;
   }
 
@@ -314,5 +375,15 @@ export class TasksService {
     });
 
     return { message: 'Task deleted successfully' };
+  }
+
+  private hasPermission(permissions: readonly string[], permission: string): boolean {
+    return permissions.includes('*') || permissions.includes(permission);
+  }
+
+  private sameIds(left: readonly string[], right: readonly string[]): boolean {
+    if (left.length !== right.length) return false;
+    const leftSet = new Set(left);
+    return right.every((id) => leftSet.has(id));
   }
 }

@@ -1,14 +1,20 @@
 import {
-  ForbiddenException,
+  BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateConversationDto, SendMessageDto } from './dto/chat.dto.js';
+import { LivingRealtimePublisher } from '../realtime/living-realtime.publisher.js';
 
 @Injectable()
 export class ChatService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly realtime?: LivingRealtimePublisher,
+  ) {}
 
   /**
    * Find or create the main household conversation
@@ -98,6 +104,17 @@ export class ChatService {
       new Set([creatorUserId, ...(dto.participantUserIds || [])]),
     );
 
+    const activeMembers = await this.prisma.membership.findMany({
+      where: { workspaceId: householdId, status: 'ACTIVE', userId: { in: participants } },
+      select: { userId: true },
+    });
+    const activeUserIds = new Set(activeMembers.map((member) => member.userId));
+    if (participants.some((participantId) => !activeUserIds.has(participantId))) {
+      throw new BadRequestException(
+        'All conversation participants must be active members of this household',
+      );
+    }
+
     const conversation = await this.prisma.conversation.create({
       data: {
         title: dto.title?.trim() || 'Roommate Chat',
@@ -115,6 +132,16 @@ export class ChatService {
             user: { select: { id: true, fullName: true, email: true, avatar: true } },
           },
         },
+      },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        action: 'HOUSEHOLD_CHAT_CONVERSATION_CREATED',
+        entityType: 'CHAT_CONVERSATION',
+        entityId: conversation.id,
+        userId: creatorUserId,
+        workspaceId: householdId,
       },
     });
 
@@ -152,9 +179,16 @@ export class ChatService {
       orderBy: { updatedAt: 'desc' },
     });
 
-    return conversations.map((conv) => {
+    return Promise.all(conversations.map(async (conv) => {
       const myParticipant = conv.participants.find((p) => p.userId === userId);
       const lastReadAt = myParticipant?.lastReadAt;
+      const unreadCount = await this.prisma.chatMessage.count({
+        where: {
+          conversationId: conv.id,
+          senderId: { not: userId },
+          ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}),
+        },
+      });
 
       return {
         id: conv.id,
@@ -163,9 +197,9 @@ export class ChatService {
         updatedAt: conv.updatedAt,
         participants: conv.participants,
         lastMessage: conv.messages[0] || null,
-        unreadCount: 0, // Calculated dynamically
+        unreadCount,
       };
-    });
+    }));
   }
 
   async findOneConversation(
@@ -189,7 +223,7 @@ export class ChatService {
           include: {
             sender: { select: { id: true, fullName: true, email: true, avatar: true } },
           },
-          orderBy: { createdAt: 'asc' },
+          orderBy: { createdAt: 'desc' },
           take: 100,
         },
       },
@@ -198,6 +232,9 @@ export class ChatService {
     if (!conversation) {
       throw new NotFoundException(`Conversation ${conversationId} not found`);
     }
+
+    // Return the most recent page in chronological order for natural reading.
+    conversation.messages.reverse();
 
     // Update lastReadAt for caller
     await this.prisma.conversationParticipant.updateMany({
@@ -229,9 +266,25 @@ export class ChatService {
       throw new NotFoundException(`Conversation ${conversationId} not found or you are not a participant`);
     }
 
-    const message = await this.prisma.$transaction(async (tx) => {
+    if (dto.clientMessageId) {
+      const previous = await this.prisma.chatMessage.findUnique({
+        where: { id: dto.clientMessageId },
+        include: { sender: { select: { id: true, fullName: true, email: true, avatar: true } } },
+      });
+      if (previous) {
+        if (previous.conversationId !== conversationId || previous.senderId !== senderId) {
+          throw new ConflictException('This message request ID has already been used');
+        }
+        return previous;
+      }
+    }
+
+    let message: any;
+    try {
+      message = await this.prisma.$transaction(async (tx) => {
       const msg = await tx.chatMessage.create({
         data: {
+          ...(dto.clientMessageId ? { id: dto.clientMessageId } : {}),
           content: dto.content.trim(),
           conversationId,
           senderId,
@@ -253,8 +306,28 @@ export class ChatService {
         data: { lastReadAt: new Date() },
       });
 
+      await tx.auditLog.create({
+        data: {
+          action: 'HOUSEHOLD_CHAT_MESSAGE_SENT',
+          entityType: 'CHAT_MESSAGE',
+          entityId: msg.id,
+          userId: senderId,
+          workspaceId: householdId,
+        },
+      });
+
       return msg;
-    });
+      });
+    } catch (error) {
+      if (dto.clientMessageId && (error as { code?: string })?.code === 'P2002') {
+        const previous = await this.prisma.chatMessage.findUnique({
+          where: { id: dto.clientMessageId },
+          include: { sender: { select: { id: true, fullName: true, email: true, avatar: true } } },
+        });
+        if (previous?.conversationId === conversationId && previous.senderId === senderId) return previous;
+      }
+      throw error;
+    }
 
     // Notify other participants of new message
     try {
@@ -277,11 +350,29 @@ export class ChatService {
       // Non-blocking notification dispatch
     }
 
+    await this.realtime?.publishChatMessage(householdId, conversationId, {
+      ...message,
+      sender: message.sender ? {
+        id: message.sender.id,
+        fullName: message.sender.fullName,
+        avatar: message.sender.avatar,
+      } : undefined,
+    });
+
     return message;
   }
 
+  async getConversationParticipantIds(householdId: string, conversationId: string, userId: string) {
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, householdId, participants: { some: { userId } } },
+      select: { participants: { select: { userId: true } } },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found or you are not a participant');
+    return conversation.participants.map((participant) => participant.userId);
+  }
+
   async markAsRead(householdId: string, conversationId: string, userId: string) {
-    await this.prisma.conversationParticipant.updateMany({
+    const result = await this.prisma.conversationParticipant.updateMany({
       where: {
         conversationId,
         userId,
@@ -289,6 +380,8 @@ export class ChatService {
       },
       data: { lastReadAt: new Date() },
     });
+
+    if ((result?.count ?? 0) > 0) this.realtime?.publishChatRead(conversationId, userId);
 
     return { message: 'Marked as read' };
   }

@@ -112,7 +112,7 @@ export const WorkspaceMembersPage: React.FC = () => {
     setRoleLoadError(null);
     const [roleResult, permissionResult] = await Promise.allSettled([
       workspaceService.getRoles(activeWorkspace.id),
-      workspaceService.getPermissions(),
+      workspaceService.getPermissions(activeWorkspace.type),
     ]);
     if (roleResult.status === 'fulfilled') setRoles(roleResult.value);
     else {
@@ -122,7 +122,7 @@ export const WorkspaceMembersPage: React.FC = () => {
     if (permissionResult.status === 'fulfilled') setPermissions(permissionResult.value);
     else setRoleLoadError((previous) => previous ?? (permissionResult.reason instanceof Error ? permissionResult.reason.message : 'Permissions could not be loaded.'));
     setIsLoadingRoles(false);
-  }, [activeWorkspace?.id]);
+  }, [activeWorkspace?.id, activeWorkspace?.type]);
 
   React.useEffect(() => { void loadRoles(); }, [loadRoles]);
 

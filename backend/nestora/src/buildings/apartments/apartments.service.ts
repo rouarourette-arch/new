@@ -1,23 +1,37 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateApartmentDto, UpdateApartmentDto } from './dto/create-apartment.dto.js';
 import { AssignOwnershipDto, UpdateOwnershipDto } from './dto/assign-ownership.dto.js';
-import { AssignResidencyDto } from './dto/assign-residency.dto.js';
+import { AssignResidencyDto, UpdateResidencyDto } from './dto/assign-residency.dto.js';
 import { Prisma } from '../../../../generated/prisma/client.js';
 
 @Injectable()
 export class ApartmentsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async assertApartmentManagementAccess(buildingId: string, userId?: string) {
+    if (!userId) throw new ForbiddenException('Only building owners and managers can access apartment management');
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId, workspaceId: buildingId } },
+      select: { status: true, role: { select: { name: true } } },
+    });
+    const role = membership?.role?.name?.toUpperCase();
+    if (membership?.status !== 'ACTIVE' || !['OWNER', 'MANAGER'].includes(role ?? '')) {
+      throw new ForbiddenException('Only building owners and managers can access apartment management');
+    }
+  }
+
   /**
    * Create a new apartment unit in the building
    */
   async create(buildingId: string, userId: string, dto: CreateApartmentDto) {
+    await this.assertApartmentManagementAccess(buildingId, userId);
     const existing = await this.prisma.apartment.findFirst({
       where: {
         buildingId,
@@ -36,6 +50,7 @@ export class ApartmentsService {
         number: dto.number.trim().toUpperCase(),
         floor: dto.floor,
         area: new Prisma.Decimal(dto.area.toFixed(2)),
+        ...(dto.monthlyRent != null ? { monthlyRent: new Prisma.Decimal(dto.monthlyRent.toFixed(2)) } : {}),
         description: dto.description?.trim() || null,
         buildingId,
       },
@@ -57,7 +72,8 @@ export class ApartmentsService {
   /**
    * List all apartments with current owners and primary residents
    */
-  async findAll(buildingId: string) {
+  async findAll(buildingId: string, userId?: string, role = '') {
+    await this.assertApartmentManagementAccess(buildingId, userId);
     const apartments = await this.prisma.apartment.findMany({
       where: { buildingId },
       include: {
@@ -73,6 +89,10 @@ export class ApartmentsService {
             user: { select: { id: true, fullName: true, email: true, phone: true } },
           },
         },
+        contributions: {
+          where: { expense: { category: { in: ['MONTHLY DUES', 'Monthly Dues'] } } },
+          select: { amount: true, expense: { select: { billingMonth: true, expenseDate: true } } },
+        },
         _count: {
           select: {
             contributions: {
@@ -85,33 +105,31 @@ export class ApartmentsService {
       orderBy: [{ floor: 'asc' }, { number: 'asc' }],
     });
 
-    return apartments.map((apt) => ({
-      id: apt.id,
-      number: apt.number,
-      floor: apt.floor,
-      area: apt.area,
-      description: apt.description,
-      currentOwners: apt.ownerships.map((o) => ({
-        id: o.id,
-        user: o.user,
-        ownershipPercentage: o.ownershipPercentage,
-        startDate: o.startDate,
-      })),
-      currentResidents: apt.residencies.map((r) => ({
-        id: r.id,
-        user: r.user,
-        isPrimary: r.isPrimary,
-        startDate: r.startDate,
-      })),
-      unpaidContributionsCount: apt._count.contributions,
-      maintenanceRequestsCount: apt._count.maintenanceRequests,
-    }));
+    return apartments.map((apt) => {
+      const canSeeFinancials = this.canSeeRent(role, apt.residencies.some((resident) => resident.user.id === userId));
+      const dues = canSeeFinancials ? this.latestMonthlyDues(apt.contributions) : null;
+      return {
+        id: apt.id,
+        number: apt.number,
+        floor: apt.floor,
+        area: apt.area,
+        description: apt.description,
+        currentOwners: apt.ownerships.map((o) => ({ id: o.id, user: o.user, startDate: o.startDate })),
+        currentResidents: apt.residencies.map((r) => ({ id: r.id, user: r.user, isPrimary: r.isPrimary, startDate: r.startDate })),
+        monthlyRent: canSeeFinancials ? apt.monthlyRent : null,
+        currentMonthlyDues: dues?.amount ?? null,
+        currentMonthlyDuesMonth: dues?.month ?? null,
+        unpaidContributionsCount: apt._count.contributions,
+        maintenanceRequestsCount: apt._count.maintenanceRequests,
+      };
+    });
   }
 
   /**
    * Get single apartment with full ownership and residency history
    */
-  async findOne(buildingId: string, apartmentId: string) {
+  async findOne(buildingId: string, apartmentId: string, userId?: string, role = '') {
+    await this.assertApartmentManagementAccess(buildingId, userId);
     const apartment = await this.prisma.apartment.findFirst({
       where: { id: apartmentId, buildingId },
       include: {
@@ -140,7 +158,26 @@ export class ApartmentsService {
       throw new NotFoundException(`Apartment ${apartmentId} not found`);
     }
 
-    return apartment;
+    const canSeeFinancials = this.canSeeRent(role, apartment.residencies.some((resident) => resident.userId === userId && resident.endDate === null));
+    if (canSeeFinancials) return apartment;
+    const { monthlyRent: _monthlyRent, contributions: _contributions, ...withoutPrivateFinancials } = apartment;
+    return withoutPrivateFinancials;
+  }
+
+  private canSeeRent(role: string, isResident: boolean) {
+    const normalizedRole = role.toUpperCase();
+    return ['OWNER', 'MANAGER', 'WORKSPACE_OWNER', 'WORKSPACE_MANAGER'].includes(normalizedRole) || (normalizedRole === 'RESIDENT' && isResident);
+  }
+
+  private latestMonthlyDues(contributions: Array<{ amount: Prisma.Decimal; expense: { billingMonth: string | null; expenseDate: Date } }>) {
+    if (!contributions.length) return null;
+    const dateOnlyMonth = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const contributionMonth = (item: (typeof contributions)[number]) => item.expense.billingMonth ?? dateOnlyMonth(item.expense.expenseDate);
+    const billingMonth = contributions.map(contributionMonth).sort().at(-1);
+    const amount = contributions
+      .filter((item) => contributionMonth(item) === billingMonth)
+      .reduce((sum, item) => sum.add(item.amount), new Prisma.Decimal(0));
+    return { amount, month: billingMonth ?? null };
   }
 
   /**
@@ -152,6 +189,7 @@ export class ApartmentsService {
     userId: string,
     dto: UpdateApartmentDto,
   ) {
+    await this.assertApartmentManagementAccess(buildingId, userId);
     const apartment = await this.prisma.apartment.findFirst({
       where: { id: apartmentId, buildingId },
     });
@@ -184,6 +222,7 @@ export class ApartmentsService {
         ...(dto.number ? { number: dto.number.trim().toUpperCase() } : {}),
         ...(dto.floor !== undefined ? { floor: dto.floor } : {}),
         ...(dto.area !== undefined ? { area: new Prisma.Decimal(dto.area.toFixed(2)) } : {}),
+        ...(dto.monthlyRent !== undefined ? { monthlyRent: dto.monthlyRent === null ? null : new Prisma.Decimal(dto.monthlyRent.toFixed(2)) } : {}),
         ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
       },
     });
@@ -205,6 +244,7 @@ export class ApartmentsService {
    * Delete apartment
    */
   async delete(buildingId: string, apartmentId: string, userId: string) {
+    await this.assertApartmentManagementAccess(buildingId, userId);
     const apartment = await this.prisma.apartment.findFirst({
       where: { id: apartmentId, buildingId },
       include: {
@@ -241,32 +281,21 @@ export class ApartmentsService {
     return { message: 'Apartment deleted successfully' };
   }
 
-  /**
-   * Assign apartment property ownership with strict concurrency-safe 100% capacity enforcement
-   */
+  /** Assign a title deed owner while preserving ownership history. */
   async assignOwnership(
     buildingId: string,
     apartmentId: string,
     operatorUserId: string,
     dto: AssignOwnershipDto,
   ) {
-    const percentage =
-      dto.ownershipPercentage !== undefined
-        ? Number(dto.ownershipPercentage)
-        : 100.0;
-
-    if (percentage <= 0 || percentage > 100) {
-      throw new BadRequestException(
-        'Ownership percentage must be between 0.01 and 100',
-      );
-    }
-
-    // Verify target user is active in building workspace
+    await this.assertApartmentManagementAccess(buildingId, operatorUserId);
+    // Verify target user is active and non-provider in building workspace
     const membership = await this.prisma.membership.findFirst({
       where: {
         workspaceId: buildingId,
         userId: dto.userId,
         status: 'ACTIVE',
+        role: { name: { not: 'PROVIDER' } },
       },
     });
 
@@ -278,7 +307,6 @@ export class ApartmentsService {
 
     const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
     const endDate = dto.endDate ? new Date(dto.endDate) : null;
-    const isNewRecordActive = endDate === null;
 
     return this.prisma.$transaction(async (tx) => {
       // Row-level lock on the apartment row to serialize concurrent ownership assignments
@@ -294,32 +322,10 @@ export class ApartmentsService {
         );
       }
 
-      // If assigning an active ownership, validate against existing active records
-      if (isNewRecordActive) {
-        const activeOwnerships = await tx.apartmentOwnership.findMany({
-          where: {
-            apartmentId,
-            endDate: null,
-          },
-        });
-
-        const currentActiveSum = activeOwnerships.reduce(
-          (sum, o) => sum + Number(o.ownershipPercentage),
-          0,
-        );
-
-        if (currentActiveSum + percentage > 100.0001) {
-          throw new BadRequestException(
-            `Total active ownership percentage cannot exceed 100%. Current active total: ${currentActiveSum.toFixed(2)}%, attempted to add: ${percentage.toFixed(2)}%`,
-          );
-        }
-      }
-
       const ownership = await tx.apartmentOwnership.create({
         data: {
           apartmentId,
           userId: dto.userId,
-          ownershipPercentage: new Prisma.Decimal(percentage.toFixed(2)),
           startDate,
           endDate,
         },
@@ -343,7 +349,7 @@ export class ApartmentsService {
   }
 
   /**
-   * Update or terminate an apartment property ownership record with concurrency-safe percentage checks
+   * Update or terminate an apartment title deed ownership record.
    */
   async updateOwnership(
     buildingId: string,
@@ -352,6 +358,7 @@ export class ApartmentsService {
     operatorUserId: string,
     dto: UpdateOwnershipDto,
   ) {
+    await this.assertApartmentManagementAccess(buildingId, operatorUserId);
     return this.prisma.$transaction(async (tx) => {
       const lockedApartments: any[] = await tx.$queryRaw`
         SELECT id FROM apartments 
@@ -382,43 +389,9 @@ export class ApartmentsService {
             : null
           : existing.endDate;
 
-      const targetPercentage =
-        dto.ownershipPercentage !== undefined
-          ? Number(dto.ownershipPercentage)
-          : Number(existing.ownershipPercentage);
-
-      if (targetPercentage <= 0 || targetPercentage > 100) {
-        throw new BadRequestException(
-          'Ownership percentage must be between 0.01 and 100',
-        );
-      }
-
-      // If the updated record will be active, ensure sum of other active ownerships does not exceed 100%
-      if (targetEndDate === null) {
-        const otherActive = await tx.apartmentOwnership.findMany({
-          where: {
-            apartmentId,
-            endDate: null,
-            id: { not: ownershipId },
-          },
-        });
-
-        const othersSum = otherActive.reduce(
-          (sum, o) => sum + Number(o.ownershipPercentage),
-          0,
-        );
-
-        if (othersSum + targetPercentage > 100.0001) {
-          throw new BadRequestException(
-            `Total active ownership percentage cannot exceed 100%. Other active total: ${othersSum.toFixed(2)}%, attempted: ${targetPercentage.toFixed(2)}%`,
-          );
-        }
-      }
-
       const updated = await tx.apartmentOwnership.update({
         where: { id: ownershipId },
         data: {
-          ownershipPercentage: new Prisma.Decimal(targetPercentage.toFixed(2)),
           endDate: targetEndDate,
         },
         include: {
@@ -449,6 +422,7 @@ export class ApartmentsService {
     operatorUserId: string,
     dto: AssignResidencyDto,
   ) {
+    await this.assertApartmentManagementAccess(buildingId, operatorUserId);
     const apartment = await this.prisma.apartment.findFirst({
       where: { id: apartmentId, buildingId },
     });
@@ -462,6 +436,7 @@ export class ApartmentsService {
         workspaceId: buildingId,
         userId: dto.userId,
         status: 'ACTIVE',
+        role: { name: { not: 'PROVIDER' } },
       },
     });
 
@@ -471,18 +446,27 @@ export class ApartmentsService {
       );
     }
 
-    const residency = await this.prisma.residency.create({
-      data: {
-        apartmentId,
-        userId: dto.userId,
-        isPrimary: dto.isPrimary ?? true,
-        startDate: dto.startDate ? new Date(dto.startDate) : new Date(),
-        endDate: dto.endDate ? new Date(dto.endDate) : null,
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-      },
-    });
+    const residency = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "workspaceId" FROM buildings WHERE "workspaceId" = ${buildingId}::uuid FOR UPDATE`;
+      const activeResidency = await tx.residency.findFirst({
+        where: { apartmentId, endDate: null },
+      });
+      if (activeResidency) {
+        throw new ConflictException('Apartment is already occupied');
+      }
+      return tx.residency.create({
+        data: {
+          apartmentId,
+          userId: dto.userId,
+          isPrimary: dto.isPrimary ?? true,
+          startDate: dto.startDate ? new Date(dto.startDate) : new Date(),
+          endDate: dto.endDate ? new Date(dto.endDate) : null,
+        },
+        include: {
+          user: { select: { id: true, fullName: true, email: true } },
+        },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     await this.prisma.auditLog.create({
       data: {
@@ -495,6 +479,52 @@ export class ApartmentsService {
     });
 
     return residency;
+  }
+
+  /**
+   * Update or terminate an apartment residency record
+   */
+  async updateResidency(
+    buildingId: string,
+    apartmentId: string,
+    residencyId: string,
+    operatorUserId: string,
+    dto: UpdateResidencyDto,
+  ) {
+    await this.assertApartmentManagementAccess(buildingId, operatorUserId);
+    const apartment = await this.prisma.apartment.findFirst({
+      where: { id: apartmentId, buildingId },
+    });
+
+    if (!apartment) {
+      throw new NotFoundException(`Apartment ${apartmentId} not found in this building`);
+    }
+
+    const existing = await this.prisma.residency.findFirst({
+      where: { id: residencyId, apartmentId },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Residency record ${residencyId} not found`);
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "workspaceId" FROM buildings WHERE "workspaceId" = ${buildingId}::uuid FOR UPDATE`;
+      const result = await tx.residency.update({
+        where: { id: residencyId },
+        data: {
+          ...(dto.isPrimary !== undefined ? { isPrimary: dto.isPrimary } : {}),
+          ...(dto.endDate !== undefined
+            ? { endDate: dto.endDate ? new Date(dto.endDate) : null }
+            : {}),
+        },
+        include: { user: { select: { id: true, fullName: true, email: true } } },
+      });
+      await tx.auditLog.create({ data: { action: 'APARTMENT_RESIDENCY_UPDATED', entityType: 'RESIDENCY', entityId: residencyId, userId: operatorUserId, workspaceId: buildingId } });
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    return updated;
   }
 }
 

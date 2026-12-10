@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Megaphone,
   Plus,
   Pin,
-  CheckCircle2,
   Users,
   Calendar,
   AlertTriangle,
@@ -12,6 +12,8 @@ import {
   Edit2,
   Trash2,
   AlertCircle,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -20,8 +22,10 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { Announcement } from '../../types';
+import { buildingsService } from '../../services/buildingsService';
 
 export const BuildingsAnnouncementsPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const {
     announcements,
     addAnnouncement,
@@ -29,7 +33,9 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
     deleteAnnouncement,
     acknowledgeAnnouncement,
     activeWorkspace,
-    currentUser,
+    isWorkspaceDataLoading,
+    workspaceDataErrors,
+    refreshBuildingData,
   } = useData();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -49,26 +55,85 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
 
   // Delete announcement state
   const [deleteTarget, setDeleteTarget] = useState<Announcement | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [archivedAnnouncements, setArchivedAnnouncements] = useState<Announcement[]>([]);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveBusyId, setArchiveBusyId] = useState<string | null>(null);
+  const [isLoadingArchived, setIsLoadingArchived] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [acknowledgementBusyId, setAcknowledgementBusyId] = useState<string | null>(null);
+  const [acknowledgementError, setAcknowledgementError] = useState<string | null>(null);
+  const isResident = activeWorkspace?.role?.toUpperCase() === 'RESIDENT';
 
-  const canPublishAnnouncements = activeWorkspace?.permissions?.includes('announcements:publish') === true
-    || currentUser?.isPlatformAdmin === true;
+  useEffect(() => {
+    const announcementId = searchParams.get('announcementId');
+    if (!announcementId) return;
+    const timer = window.setTimeout(() => document.getElementById(`building-announcement-${announcementId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchParams, announcements]);
+
+  const canPublishAnnouncements = (
+    ['OWNER', 'MANAGER', 'WORKSPACE_OWNER', 'WORKSPACE_MANAGER'].includes(activeWorkspace?.role?.toUpperCase() ?? '')
+      && activeWorkspace?.permissions?.includes('announcements:publish') === true
+  );
+  const announcementLoadError = workspaceDataErrors.find((error) => /announcement/i.test(error)) ?? null;
+  const workspaceId = activeWorkspace?.id;
+
+  useEffect(() => {
+    let cancelled = false;
+    setArchivedAnnouncements([]);
+    setArchiveError(null);
+    if (!showArchived || !workspaceId || !canPublishAnnouncements) return () => { cancelled = true; };
+    setIsLoadingArchived(true);
+    void buildingsService.getAnnouncements(workspaceId, true).then((items) => {
+      if (!cancelled) setArchivedAnnouncements(items);
+    }).catch((error) => {
+      if (!cancelled) setArchiveError(error instanceof Error ? error.message : 'Archived announcements could not be loaded.');
+    }).finally(() => {
+      if (!cancelled) setIsLoadingArchived(false);
+    });
+    return () => { cancelled = true; };
+  }, [showArchived, workspaceId, canPublishAnnouncements]);
+
+  const handleArchive = async (item: Announcement) => {
+    if (!workspaceId) return;
+    setArchiveBusyId(item.id); setArchiveError(null);
+    try {
+      await buildingsService.archiveAnnouncement(workspaceId, item.id);
+      setArchivedAnnouncements(await buildingsService.getAnnouncements(workspaceId, true));
+      await refreshBuildingData();
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Announcement could not be archived.');
+    } finally { setArchiveBusyId(null); }
+  };
+
+  const handleRestore = async (item: Announcement) => {
+    if (!workspaceId) return;
+    setArchiveBusyId(item.id); setArchiveError(null);
+    try {
+      await buildingsService.restoreAnnouncement(workspaceId, item.id);
+      setArchivedAnnouncements(await buildingsService.getAnnouncements(workspaceId, true));
+      await refreshBuildingData();
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Announcement could not be restored.');
+    } finally { setArchiveBusyId(null); }
+  };
+  const displayedAnnouncements = showArchived ? archivedAnnouncements : announcements;
 
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title || !content) return;
-
-    await addAnnouncement({
-      title,
-      category,
-      targetAudience,
-      content,
-      pinned,
-    });
-
-    setIsModalOpen(false);
-    setTitle('');
-    setContent('');
-    setPinned(false);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await addAnnouncement({ title, category, targetAudience, content, pinned });
+      await refreshBuildingData();
+      setIsModalOpen(false); setTitle(''); setContent(''); setPinned(false);
+      setActionSuccess('Announcement published successfully.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Announcement could not be published.');
+    }
   };
 
   const openEdit = (anc: Announcement) => {
@@ -84,21 +149,40 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
     e.preventDefault();
     if (!editTarget || !editTitle) return;
 
-    await updateAnnouncement(editTarget.id, {
-      title: editTitle,
-      content: editContent,
-      category: editCategory,
-      targetAudience: editTargetAudience,
-      pinned: editPinned,
-    });
-
-    setEditTarget(null);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await updateAnnouncement(editTarget.id, { title: editTitle, content: editContent, category: editCategory, targetAudience: editTargetAudience, pinned: editPinned });
+      setEditTarget(null);
+      setActionSuccess('Announcement changes saved. No new-announcement notification was sent.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Announcement changes could not be saved.');
+    }
   };
 
   const handleDeleteSubmit = async () => {
     if (!deleteTarget) return;
-    await deleteAnnouncement(deleteTarget.id);
-    setDeleteTarget(null);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await deleteAnnouncement(deleteTarget.id);
+      setDeleteTarget(null);
+      setActionSuccess('Announcement archived and removed from residents’ active boards.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Announcement could not be deleted.');
+    }
+  };
+
+  const handleAcknowledge = async (announcementId: string) => {
+    setAcknowledgementError(null);
+    setAcknowledgementBusyId(announcementId);
+    try {
+      await acknowledgeAnnouncement(announcementId);
+    } catch (error) {
+      setAcknowledgementError(error instanceof Error ? error.message : 'Announcement could not be marked as read.');
+    } finally {
+      setAcknowledgementBusyId(null);
+    }
   };
 
   const getCategoryBadge = (cat: string) => {
@@ -126,19 +210,32 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
           </p>
         </div>
         {canPublishAnnouncements && (
-          <Button
-            variant="primary"
-            icon={<Plus className="w-4 h-4" />}
-            onClick={() => setIsModalOpen(true)}
-          >
-            Post Announcement
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" icon={<Archive className="w-4 h-4" />} onClick={() => setShowArchived((value) => !value)}>{showArchived ? 'Active notices' : 'Archived notices'}</Button>
+            {!showArchived && <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={() => setIsModalOpen(true)}>Post Announcement</Button>}
+          </div>
         )}
       </div>
 
-      <div className="space-y-4">
-        {announcements.map((anc) => (
+      {announcementLoadError && (
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-200">
+          <span>{announcementLoadError}</span>
+          <Button variant="outline" size="sm" onClick={() => void refreshBuildingData()}>Retry</Button>
+        </div>
+      )}
+      {archiveError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{archiveError}</div>}
+      {actionError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{actionError}</div>}
+      {actionSuccess && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{actionSuccess}</div>}
+      {acknowledgementError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{acknowledgementError}</div>}
+
+      {isWorkspaceDataLoading || (showArchived && isLoadingArchived) ? (
+        <div role="status" className="rounded-xl border border-[#E3EAE4] p-8 text-center text-sm text-[#78847C]">Loading announcements…</div>
+      ) : !announcementLoadError && !archiveError && displayedAnnouncements.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#C7D3CA] p-10 text-center text-sm text-[#78847C]">{showArchived ? 'No archived announcements.' : 'No published announcements yet.'}</div>
+      ) : !announcementLoadError && <div className="space-y-4">
+        {displayedAnnouncements.map((anc) => (
           <Card
+            id={`building-announcement-${anc.id}`}
             key={anc.id}
             className={`space-y-4 transition-all ${
               anc.pinned
@@ -171,9 +268,7 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-[#234B3A] dark:text-[#8FAF9A] bg-[#E7EFE8] dark:bg-[#354A3D] px-2.5 py-1 rounded-full shrink-0">
-                  {anc.acknowledgedCount == null ? 'Acknowledgements unavailable' : `${anc.acknowledgedCount} acknowledgements`}
-                </span>
+                {isResident && <Badge variant={anc.isAcknowledged ? 'success' : 'warning'} size="sm">{anc.isAcknowledged ? 'Read' : 'Unread'}</Badge>}
                 {canPublishAnnouncements && (
                   <div className="flex items-center gap-1">
                     <Button
@@ -194,6 +289,11 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
+                    {showArchived ? (
+                      <Button variant="ghost" size="sm" title="Restore Notice" disabled={archiveBusyId === anc.id} onClick={() => void handleRestore(anc)}><RotateCcw className="w-3.5 h-3.5" /></Button>
+                    ) : (
+                      <Button variant="ghost" size="sm" title="Archive Notice" disabled={archiveBusyId === anc.id} onClick={() => void handleArchive(anc)}><Archive className="w-3.5 h-3.5" /></Button>
+                    )}
                   </div>
                 )}
               </div>
@@ -203,22 +303,26 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
               {anc.content}
             </p>
 
+            {isResident && !anc.isAcknowledged && (
+              <div><Button variant="primary" size="sm" disabled={acknowledgementBusyId === anc.id} isLoading={acknowledgementBusyId === anc.id} onClick={() => void handleAcknowledge(anc.id)}>I’ve Seen This</Button></div>
+            )}
+
+            {canPublishAnnouncements && !showArchived && (
+              <section aria-label="Acknowledgement tracking" className="rounded-xl border border-[#E3EAE4] dark:border-[#354A3D] bg-[#F7F9F6] dark:bg-[#1D2A23] p-3 text-xs space-y-2">
+                <p className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">Acknowledgements: {anc.acknowledgedCount ?? 0} acknowledged · {anc.unacknowledgedCount ?? 0} not acknowledged · {anc.eligibleResidentCount ?? 0} eligible residents</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <p><span className="font-semibold">Acknowledged:</span> {(anc.acknowledgedResidents ?? []).join(', ') || 'No residents yet'}</p>
+                  <p><span className="font-semibold">Not acknowledged:</span> {(anc.unacknowledgedResidents ?? []).join(', ') || 'No residents remaining'}</p>
+                </div>
+              </section>
+            )}
+
             <div className="pt-3 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center justify-between">
-              <span className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                Broadcast to {anc.targetAudience ? anc.targetAudience.replace('_', ' ') : 'All Units'}
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-                onClick={() => acknowledgeAnnouncement(anc.id)}
-              >
-                Acknowledge & Confirm Read
-              </Button>
+              <span className="text-xs text-[#78847C]">Published to {anc.targetAudience === 'ALL_RESIDENTS' ? 'all residents' : anc.targetAudience === 'OWNERS_ONLY' ? 'owners only' : 'the board'}</span>
             </div>
           </Card>
         ))}
-      </div>
+      </div>}
 
       {/* Post Modal */}
       <Modal
@@ -379,7 +483,7 @@ export const BuildingsAnnouncementsPage: React.FC = () => {
         isOpen={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
         title="Delete Community Notice"
-        description="Permanently remove broadcast from feed"
+        description="Archive this announcement and remove it from residents’ active boards. Historical acknowledgements and notifications will be retained."
       >
         {deleteTarget && (
           <div className="space-y-4">

@@ -11,6 +11,7 @@ export function resolveAuthenticatedLanding(
   if (isPlatformAdmin) return '/app/admin/monitoring';
   if (workspaces.length > 1) return '/app/workspaces';
   if (workspaces.length === 1) {
+    if (workspaces[0].role === 'PROVIDER') return '/app/provider';
     return workspaces[0].type === 'BUILDING' ? '/app/buildings' : '/app/living';
   }
   if (hasProviderAssignments) return '/app/provider/setup';

@@ -59,3 +59,9 @@ export class UpdateShoppingItemDto {
   isPurchased?: boolean;
 }
 
+export class ReviewShoppingItemDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  approve!: boolean;
+}
+

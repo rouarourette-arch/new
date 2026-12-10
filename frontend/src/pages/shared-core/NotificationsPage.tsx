@@ -17,11 +17,49 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Tabs } from '../../components/ui/Tabs';
 import { useData } from '../../contexts/DataContext';
+import { canAccessWorkspacePath } from '../../services/workspaceNavigation';
+import { getNotificationDestination } from '../../services/notificationNavigation';
+import { useProviderNavigationAccess } from '../../hooks/useProviderNavigationAccess';
 
 export const NotificationsPage: React.FC = () => {
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useData();
+  const { notifications, markNotificationRead, markAllNotificationsRead, activeWorkspace, workspaces, switchWorkspace, currentUser } = useData();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('ALL');
+  const [navigationError, setNavigationError] = useState<string | null>(null);
+  const providerNavigation = useProviderNavigationAccess(currentUser?.id);
+
+  const openNotification = async (item: typeof notifications[number]) => {
+    setNavigationError(null);
+    const destination = getNotificationDestination(item.type ?? item.category, item.workspaceType, item.dedupeKey);
+    if (!destination) {
+      setNavigationError('This notification does not include a destination that is still available.');
+      return;
+    }
+    const providerDestination = destination.startsWith('/app/provider');
+    if (providerDestination && !providerNavigation.available) {
+      setNavigationError('The provider workspace is no longer available to this account.');
+      return;
+    }
+    const destinationWorkspace = item.workspaceId ? workspaces.find((workspace) => workspace.id === item.workspaceId) : activeWorkspace;
+    if (!providerDestination && item.workspaceId && !destinationWorkspace) {
+        setNavigationError('The notification’s workspace is no longer available to this account.');
+        return;
+    }
+    if (!providerDestination && !canAccessWorkspacePath(destination, destinationWorkspace)) {
+      setNavigationError('You no longer have access to the page related to this notification.');
+      return;
+    }
+    if (!providerDestination && item.workspaceId && item.workspaceId !== activeWorkspace?.id) {
+      try {
+        await switchWorkspace(item.workspaceId);
+      } catch {
+        setNavigationError('Could not open the notification’s workspace. It may no longer be accessible.');
+        return;
+      }
+    }
+    await markNotificationRead(item.id);
+    navigate(destination);
+  };
 
   const filtered = notifications.filter((n) => {
     if (activeTab === 'ALL') return true;
@@ -82,6 +120,7 @@ export const NotificationsPage: React.FC = () => {
           ]}
         />
       </div>
+      {navigationError && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{navigationError}</p>}
 
       <Card padding="none" className="divide-y divide-[#E3EAE4] dark:divide-[#354A3D] overflow-hidden">
         {filtered.length === 0 ? (
@@ -104,9 +143,9 @@ export const NotificationsPage: React.FC = () => {
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">
+                    <button type="button" className="text-left text-sm font-bold text-[#202B25] dark:text-[#F1F4F0] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#234B3A]" onClick={() => void openNotification(item)}>
                       {item.title}
-                    </h3>
+                    </button>
                     {!item.read && (
                       <span className="w-2 h-2 rounded-full bg-[#234B3A] dark:bg-[#8FAF9A]" />
                     )}
@@ -135,16 +174,13 @@ export const NotificationsPage: React.FC = () => {
                     Dismiss
                   </Button>
                 )}
-                {item.linkUrl && (
+                {getNotificationDestination(item.type ?? item.category, item.workspaceType, item.dedupeKey) && (
                   <Button
                     variant="secondary"
                     size="sm"
                     icon={<ArrowRight className="w-3.5 h-3.5" />}
                     iconPosition="right"
-                    onClick={() => {
-                      markNotificationRead(item.id);
-                      navigate(item.linkUrl!);
-                    }}
+                    onClick={() => void openNotification(item)}
                   >
                     View
                   </Button>

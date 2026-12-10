@@ -190,6 +190,22 @@ describe('Nestora Buildings (e2e)', () => {
   // 2. Apartments Management (B-US02, B-US03)
   // -------------------------------------------------------------
   describe('Apartments Management (B-US02, B-US03)', () => {
+    it('allows owner API access and denies resident apartment data and mutations', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/apartments`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/apartments`)
+        .set('Authorization', `Bearer ${residentToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/apartments`)
+        .set('Authorization', `Bearer ${residentToken}`)
+        .send({ number: 'DENIED', floor: 1, area: 80 })
+        .expect(403);
+    });
+
     it('POST /api/buildings/:workspaceId/apartments - creates apartments', async () => {
       const apt1 = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments`)
@@ -198,12 +214,14 @@ describe('Nestora Buildings (e2e)', () => {
           number: 'A101',
           floor: 1,
           area: 120.0,
+          monthlyRent: 850.5,
           description: '3 bedrooms, sea view',
         })
         .expect(201);
 
       apt101Id = apt1.body.apartment.id;
       expect(apt1.body.apartment.number).toBe('A101');
+      expect(Number(apt1.body.apartment.monthlyRent)).toBe(850.5);
 
       const apt2 = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments`)
@@ -245,128 +263,58 @@ describe('Nestora Buildings (e2e)', () => {
     let coOwnerOwnershipId: string;
     let apt103Id: string;
 
-    it('POST /api/buildings/:workspaceId/apartments/:id/ownerships - assigns a valid single owner (100%)', async () => {
+    it('assigns a title deed owner and preserves ownership history without share percentages', async () => {
       const res = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments/${apt101Id}/ownerships`)
         .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          userId: residentUser.id,
-          ownershipPercentage: 100,
-        })
+        .send({ userId: residentUser.id })
         .expect(201);
-
       expect(res.body.ownership.apartmentId).toBe(apt101Id);
       expect(res.body.ownership.userId).toBe(residentUser.id);
-      expect(Number(res.body.ownership.ownershipPercentage)).toBe(100.0);
+      expect(res.body.ownership).not.toHaveProperty('ownershipPercentage');
     });
 
-    it('POST /api/buildings/:workspaceId/apartments/:id/ownerships - supports multiple owners totaling exactly 100%', async () => {
-      // 1. Assign 60% of Apt 102 to ownerUser
-      const res1 = await request(app.getHttpServer())
+    it('supports multiple title deed owners and retains transfer history', async () => {
+      const first = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments/${apt102Id}/ownerships`)
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          userId: ownerUser.id,
-          ownershipPercentage: 60,
-        })
-        .expect(201);
-      expect(Number(res1.body.ownership.ownershipPercentage)).toBe(60.0);
-
-      // 2. Assign 40% of Apt 102 to coOwnerUser (Total = 100%)
-      const res2 = await request(app.getHttpServer())
+        .set('Authorization', `Bearer ${ownerToken}`).send({ userId: ownerUser.id }).expect(201);
+      const second = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments/${apt102Id}/ownerships`)
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          userId: coOwnerUser.id,
-          ownershipPercentage: 40,
-        })
-        .expect(201);
-      coOwnerOwnershipId = res2.body.ownership.id;
-      expect(Number(res2.body.ownership.ownershipPercentage)).toBe(40.0);
-    });
+        .set('Authorization', `Bearer ${ownerToken}`).send({ userId: coOwnerUser.id }).expect(201);
+      coOwnerOwnershipId = second.body.ownership.id;
+      expect(first.body.ownership.id).not.toBe(coOwnerOwnershipId);
 
-    it('POST /api/buildings/:workspaceId/apartments/:id/ownerships - rejects assignment exceeding 100% active ownership', async () => {
-      // Apt 102 already has 60% + 40% = 100%. Attempting to assign 10% more must fail.
-      const res = await request(app.getHttpServer())
-        .post(`/api/buildings/${buildingId}/apartments/${apt102Id}/ownerships`)
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          userId: residentUser.id,
-          ownershipPercentage: 10,
-        })
-        .expect(400);
-
-      expect(res.body.message).toContain('Total active ownership percentage cannot exceed 100%');
-    });
-
-    it('PATCH /api/buildings/:workspaceId/apartments/:id/ownerships/:ownershipId - historical records do not count toward active total', async () => {
-      // Close coOwnerUser's 40% share on Apt 102 by setting an endDate (historical)
       await request(app.getHttpServer())
-        .patch(
-          `/api/buildings/${buildingId}/apartments/${apt102Id}/ownerships/${coOwnerOwnershipId}`,
-        )
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          endDate: '2026-03-01',
-        })
-        .expect(200);
-
-      // Active sum on Apt 102 is now 60%. Assigning 40% to ownerUser must now succeed!
-      const res = await request(app.getHttpServer())
+        .patch(`/api/buildings/${buildingId}/apartments/${apt102Id}/ownerships/${coOwnerOwnershipId}`)
+        .set('Authorization', `Bearer ${ownerToken}`).send({ endDate: '2026-03-01' }).expect(200);
+      const replacementOwner = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments/${apt102Id}/ownerships`)
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          userId: ownerUser.id,
-          ownershipPercentage: 40,
-        })
-        .expect(201);
+        .set('Authorization', `Bearer ${ownerToken}`).send({ userId: residentUser.id }).expect(201);
+      expect(replacementOwner.body.ownership.id).toBeDefined();
 
-      expect(Number(res.body.ownership.ownershipPercentage)).toBe(40.0);
+      const details = await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/apartments/${apt102Id}`)
+        .set('Authorization', `Bearer ${ownerToken}`).expect(200);
+      expect(details.body.apartment.ownerships).toHaveLength(3);
+      expect(details.body.apartment).not.toHaveProperty('ownershipPercentage');
+      expect(details.body.apartment.ownerships.find((record: any) => record.id === coOwnerOwnershipId).endDate).not.toBeNull();
     });
 
-    it('POST /api/buildings/:workspaceId/apartments/:id/ownerships - serializes concurrent assignments preventing >100% total', async () => {
-      // Create Apt 103 for concurrency testing
+    it('serializes concurrent title deed assignments without losing ownership records', async () => {
       const apt3 = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/apartments`)
         .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          number: 'A103',
-          floor: 2,
-          area: 95.0,
-        })
+        .send({ number: 'A103', floor: 2, area: 95.0 })
         .expect(201);
       apt103Id = apt3.body.apartment.id;
-
-      // Two concurrent requests attempting 60% each on Apt 103
       const [resA, resB] = await Promise.all([
-        request(app.getHttpServer())
-          .post(`/api/buildings/${buildingId}/apartments/${apt103Id}/ownerships`)
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .send({ userId: residentUser.id, ownershipPercentage: 60 }),
-        request(app.getHttpServer())
-          .post(`/api/buildings/${buildingId}/apartments/${apt103Id}/ownerships`)
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .send({ userId: coOwnerUser.id, ownershipPercentage: 60 }),
+        request(app.getHttpServer()).post(`/api/buildings/${buildingId}/apartments/${apt103Id}/ownerships`).set('Authorization', `Bearer ${ownerToken}`).send({ userId: residentUser.id }),
+        request(app.getHttpServer()).post(`/api/buildings/${buildingId}/apartments/${apt103Id}/ownerships`).set('Authorization', `Bearer ${ownerToken}`).send({ userId: coOwnerUser.id }),
       ]);
-
-      const statuses = [resA.status, resB.status];
-      // Exactly one must succeed (201) and the other must be rejected (400)
-      expect(statuses).toContain(201);
-      expect(statuses).toContain(400);
-
-      // Verify active ownership in DB is exactly 60%, never 120%
-      const aptDetails = await request(app.getHttpServer())
-        .get(`/api/buildings/${buildingId}/apartments/${apt103Id}`)
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .expect(200);
-
-      const activeOwnerships = aptDetails.body.apartment.ownerships.filter(
-        (o: any) => o.endDate === null,
-      );
-      expect(activeOwnerships.length).toBe(1);
-      expect(Number(activeOwnerships[0].ownershipPercentage)).toBe(60.0);
-
-      // Clean up temporary test apartment A103 so building has exactly A101 (120m²) and A102 (80m²)
+      expect([resA.status, resB.status]).toEqual([201, 201]);
+      const details = await request(app.getHttpServer()).get(`/api/buildings/${buildingId}/apartments/${apt103Id}`).set('Authorization', `Bearer ${ownerToken}`).expect(200);
+      expect(details.body.apartment.ownerships).toHaveLength(2);
+      expect(details.body.apartment.ownerships.every((record: any) => !('ownershipPercentage' in record))).toBe(true);
       await prisma.auditLog.deleteMany({ where: { entityId: apt103Id } });
       await prisma.apartmentOwnership.deleteMany({ where: { apartmentId: apt103Id } });
       await prisma.apartment.delete({ where: { id: apt103Id } });
@@ -379,10 +327,18 @@ describe('Nestora Buildings (e2e)', () => {
         .send({
           userId: residentUser.id,
           isPrimary: true,
+          startDate: '2026-01-01',
         })
         .expect(201);
 
       expect(res.body.residency.isPrimary).toBe(true);
+
+      const ownerResident = await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/apartments/${apt102Id}/residencies`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ userId: ownerUser.id, isPrimary: true, startDate: '2026-01-01' })
+        .expect(201);
+      expect(ownerResident.body.residency.userId).toBe(ownerUser.id);
     });
   });
 
@@ -390,10 +346,7 @@ describe('Nestora Buildings (e2e)', () => {
   // 3. Building Expenses & Contribution Allocation (B-US04, B-US05, B-US06)
   // -------------------------------------------------------------
   describe('Building Expenses & Contribution Allocation (B-US04, B-US05, B-US06)', () => {
-    it('POST /api/buildings/:workspaceId/expenses - creates expense and allocates by area prorata', async () => {
-      // Total area = 120 (A101, 60%) + 80 (A102, 40%) = 200m²
-      // Total amount = 500.00 DT
-      // Expected shares: A101 = 300.00 DT, A102 = 200.00 DT
+    it('records shared costs and creates equal monthly dues for occupied apartments only', async () => {
       const res = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/expenses`)
         .set('Authorization', `Bearer ${ownerToken}`)
@@ -402,25 +355,127 @@ describe('Nestora Buildings (e2e)', () => {
           amount: 500.0,
           category: 'MAINTENANCE',
           expenseDate: '2026-03-01',
-          allocationMethod: 'AREA_PRORATA',
         })
         .expect(201);
 
       expenseId = res.body.expense.id;
       expect(res.body.expense.title).toBe('Elevator Monthly Maintenance');
-      expect(res.body.expense.contributions.length).toBe(2);
+      expect(res.body.expense.contributions).toHaveLength(0);
 
-      const c101 = res.body.expense.contributions.find(
-        (c: any) => c.apartmentId === apt101Id,
-      );
-      const c102 = res.body.expense.contributions.find(
-        (c: any) => c.apartmentId === apt102Id,
-      );
-
+      const generated = await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/contributions/monthly-dues/generate?month=2026-03`)
+        .set('Authorization', `Bearer ${ownerToken}`).expect(201);
+      expect(generated.body.generated).toBe(true);
+      expect(generated.body.expense.contributions).toHaveLength(2);
+      const c101 = generated.body.expense.contributions.find((c: any) => c.apartmentId === apt101Id);
+      const c102 = generated.body.expense.contributions.find((c: any) => c.apartmentId === apt102Id);
       contribution101Id = c101.id;
-      expect(Number(c101.amount)).toBe(300.0);
-      expect(Number(c102.amount)).toBe(200.0);
+      expect(Number(c101.amount)).toBe(250.0);
+      expect(Number(c102.amount)).toBe(250.0);
       expect(c101.status).toBe('UNPAID');
+
+      // Simulate an already-finalized legacy batch: title-case category and no
+      // billingMonth, as found in the migrated production data.
+      await prisma.buildingExpense.update({
+        where: { id: generated.body.expense.id },
+        data: { category: 'Monthly Dues', billingMonth: null },
+      });
+
+      // These apartments become occupied after the first month finalization.
+      // Re-running must add their missing dues without touching the two old rows.
+      const lateApartments = [
+        { number: 'L201', userId: coOwnerUser.id, startDate: '2026-03-01' },
+        { number: 'L202', userId: ownerUser.id, startDate: '2026-03-31', endDate: '2026-03-31' },
+        { number: 'L203', userId: coOwnerUser.id, startDate: '2026-03-01' },
+        { number: 'L204', userId: ownerUser.id, startDate: '2026-03-01' },
+        { number: 'L205', userId: coOwnerUser.id, startDate: '2026-03-01' },
+      ];
+      const lateApartmentIds: string[] = [];
+      for (const assignment of lateApartments) {
+        const created = await request(app.getHttpServer())
+          .post(`/api/buildings/${buildingId}/apartments`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ number: assignment.number, floor: 2, area: 80 })
+          .expect(201);
+        lateApartmentIds.push(created.body.apartment.id);
+        await request(app.getHttpServer())
+          .post(`/api/buildings/${buildingId}/apartments/${created.body.apartment.id}/residencies`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ userId: assignment.userId, isPrimary: true, startDate: assignment.startDate, endDate: assignment.endDate })
+          .expect(201);
+      }
+      const vacantApartment = await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/apartments`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ number: 'L206', floor: 2, area: 80 })
+        .expect(201);
+
+      const extended = await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/contributions/monthly-dues/generate?month=2026-03`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(201);
+      expect(extended.body).toMatchObject({
+        generated: true, extended: true, apartmentCount: 5,
+        totalEligibleApartmentCount: 7, previouslyProcessedApartmentCount: 2, newlyProcessedApartmentCount: 5,
+      });
+      expect(extended.body.expense.id).not.toBe(generated.body.expense.id);
+      expect(extended.body.expense.billingMonth).toBe('2026-03');
+      expect(extended.body.expense.contributions).toHaveLength(5);
+      const newDues = extended.body.expense.contributions;
+      expect(newDues.map((row: any) => Number(row.amount))).toEqual([71.43, 71.43, 71.43, 71.43, 71.42]);
+      expect(newDues.map((row: any) => row.apartmentId)).toEqual(lateApartmentIds);
+      const preserved = await prisma.contribution.findMany({
+        where: { id: { in: [c101.id, c102.id] } },
+        select: { id: true, amount: true, paidAmount: true, remainingAmount: true, expenseId: true },
+      });
+      const preservedRows = preserved.map((row: any) => ({
+        id: row.id, amount: row.amount.toString(), paidAmount: row.paidAmount.toString(),
+        remainingAmount: row.remainingAmount.toString(), expenseId: row.expenseId,
+      }));
+      expect(preservedRows.find((row: any) => row.id === c101.id)).toMatchObject({ amount: String(c101.amount), paidAmount: String(c101.paidAmount), remainingAmount: String(c101.remainingAmount), expenseId: generated.body.expense.id });
+      expect(preservedRows.find((row: any) => row.id === c102.id)).toMatchObject({ amount: String(c102.amount), paidAmount: String(c102.paidAmount), remainingAmount: String(c102.remainingAmount), expenseId: generated.body.expense.id });
+
+      const monthStart = new Date('2026-03-01T00:00:00.000Z');
+      const nextMonth = new Date('2026-04-01T00:00:00.000Z');
+      const overlappingResidencies = await prisma.residency.findMany({
+        where: {
+          startDate: { lt: nextMonth },
+          OR: [{ endDate: null }, { endDate: { gte: monthStart } }],
+          apartment: { buildingId },
+        },
+        select: { apartmentId: true },
+      });
+      const eligibleApartmentIds = [...new Set(overlappingResidencies.map((row: any) => row.apartmentId))].sort();
+      const persistedDues = await prisma.contribution.findMany({
+        where: { expenseId: { in: [generated.body.expense.id, extended.body.expense.id] } },
+        select: { apartmentId: true },
+      });
+      expect(persistedDues.map((row: any) => row.apartmentId).sort()).toEqual(eligibleApartmentIds);
+      expect(eligibleApartmentIds).toHaveLength(7);
+      expect(await prisma.apartment.count({ where: { buildingId } })).toBe(8);
+
+      const unitsAfterGeneration = await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/apartments`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      const apt101 = unitsAfterGeneration.body.apartments.find((apartment: any) => apartment.id === apt101Id);
+      expect(Number(apt101.currentMonthlyDues)).toBe(250.0);
+      expect(apt101.currentMonthlyDuesMonth).toBe('2026-03');
+      const vacant = unitsAfterGeneration.body.apartments.find((row: any) => row.id === vacantApartment.body.apartment.id);
+      expect(vacant.currentMonthlyDues).toBeNull();
+      expect(persistedDues.some((row: any) => row.apartmentId === vacantApartment.body.apartment.id)).toBe(false);
+      for (const [index, apartmentId] of lateApartmentIds.entries()) {
+        const apartment = unitsAfterGeneration.body.apartments.find((row: any) => row.id === apartmentId);
+        expect(Number(apartment.currentMonthlyDues)).toBe(index === lateApartmentIds.length - 1 ? 71.42 : 71.43);
+        expect(apartment.currentMonthlyDuesMonth).toBe('2026-03');
+      }
+
+      const retry = await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/contributions/monthly-dues/generate?month=2026-03`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(201);
+      expect(retry.body).toMatchObject({ generated: false, reason: 'already-generated' });
+      expect(retry.body.expense.id).toBe(extended.body.expense.id);
     });
 
     it('GET /api/buildings/:workspaceId/contributions/my-units - resident queries their own unit dues (B-US06)', async () => {
@@ -429,9 +484,31 @@ describe('Nestora Buildings (e2e)', () => {
         .set('Authorization', `Bearer ${residentToken}`)
         .expect(200);
 
-      expect(res.body.contributions.length).toBe(1);
-      expect(res.body.contributions[0].apartmentId).toBe(apt101Id);
-      expect(Number(res.body.contributions[0].amount)).toBe(300.0);
+      expect(res.body.contributions.length).toBeGreaterThanOrEqual(1);
+      expect(res.body.contributions.every((contribution: any) => contribution.apartmentId === apt101Id)).toBe(true);
+      expect(Number(res.body.contributions.find((contribution: any) => contribution.expense.category.toUpperCase() === 'MONTHLY DUES').amount)).toBe(250.0);
+    });
+
+    it('generates persisted rent bills separately for configured rented apartments and exposes only the resident apartment', async () => {
+      const generated = await request(app.getHttpServer())
+        .post(`/api/buildings/${buildingId}/contributions/monthly-rent/generate?month=2026-03`)
+        .set('Authorization', `Bearer ${ownerToken}`).expect(201);
+      expect(generated.body.generated).toBe(true);
+      expect(generated.body.expense.category).toBe('RENT');
+      expect(generated.body.expense.contributions).toHaveLength(1);
+      expect(Number(generated.body.expense.contributions[0].amount)).toBe(850.5);
+
+      const residentRows = await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/contributions/my-units`)
+        .set('Authorization', `Bearer ${residentToken}`).expect(200);
+      const rentRow = residentRows.body.contributions.find((contribution: any) => contribution.expense.category === 'RENT');
+      expect(rentRow.apartmentId).toBe(apt101Id);
+      expect(Number(rentRow.amount)).toBe(850.5);
+
+      const managerRows = await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/contributions`)
+        .set('Authorization', `Bearer ${ownerToken}`).expect(200);
+      expect(managerRows.body.contributions.some((contribution: any) => contribution.expense.category === 'RENT' && contribution.apartmentId === apt101Id)).toBe(true);
     });
   });
 
@@ -455,7 +532,7 @@ describe('Nestora Buildings (e2e)', () => {
 
       expect(Number(res.body.payment.amount)).toBe(100.0);
       expect(Number(res.body.contribution.paidAmount)).toBe(100.0);
-      expect(Number(res.body.contribution.remainingAmount)).toBe(200.0);
+      expect(Number(res.body.contribution.remainingAmount)).toBe(150.0);
       expect(res.body.contribution.status).toBe('PARTIALLY_PAID');
     });
 
@@ -466,7 +543,7 @@ describe('Nestora Buildings (e2e)', () => {
         )
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
-          amount: 250.0, // Remaining is 200.0
+          amount: 200.0, // Remaining is 150.0
           paymentDate: '2026-03-06',
           method: 'CASH',
         })
@@ -480,13 +557,13 @@ describe('Nestora Buildings (e2e)', () => {
         )
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
-          amount: 200.0,
+          amount: 150.0,
           paymentDate: '2026-03-06',
           method: 'CASH',
         })
         .expect(201);
 
-      expect(Number(res.body.contribution.paidAmount)).toBe(300.0);
+      expect(Number(res.body.contribution.paidAmount)).toBe(250.0);
       expect(Number(res.body.contribution.remainingAmount)).toBe(0.0);
       expect(res.body.contribution.status).toBe('PAID');
     });
@@ -619,6 +696,39 @@ describe('Nestora Buildings (e2e)', () => {
         .expect(200);
 
       expect(res.body.announcements.length).toBeGreaterThanOrEqual(1);
+      const notice = res.body.announcements.find((item: any) => item.id === announcementId);
+      expect(notice).toMatchObject({ isAcknowledged: false, eligibleResidentCount: 2, acknowledgedCount: 0, unacknowledgedCount: 2 });
+      expect(notice).not.toHaveProperty('acknowledgedResidents');
+      const noticeNotifications = await prisma.notification.findMany({ where: { workspaceId: buildingId, dedupeKey: { startsWith: `bldg:announcement:${announcementId}:published:` } }, select: { userId: true } });
+      expect(noticeNotifications.map((item) => item.userId).sort()).toEqual([residentUser.id, coOwnerUser.id].sort());
+      expect(noticeNotifications).not.toContainEqual(expect.objectContaining({ userId: ownerUser.id }));
+    });
+
+    it('persists resident acknowledgements idempotently and exposes management tracking by name', async () => {
+      const original = await prisma.announcement.findUnique({ where: { id: announcementId }, select: { creatorId: true, publishedAt: true } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await request(app.getHttpServer()).post(`/api/buildings/${buildingId}/announcements/${announcementId}/acknowledge`).set('Authorization', `Bearer ${residentToken}`).send({}).expect(201);
+      }
+      const residentList = await request(app.getHttpServer()).get(`/api/buildings/${buildingId}/announcements`).set('Authorization', `Bearer ${residentToken}`).expect(200);
+      expect(residentList.body.announcements.find((item: any) => item.id === announcementId).isAcknowledged).toBe(true);
+      expect(await prisma.announcementAcknowledgement.count({ where: { announcementId, userId: residentUser.id } })).toBe(1);
+      const managerList = await request(app.getHttpServer()).get(`/api/buildings/${buildingId}/announcements`).set('Authorization', `Bearer ${ownerToken}`).expect(200);
+      expect(managerList.body.announcements.find((item: any) => item.id === announcementId)).toMatchObject({ eligibleResidentCount: 2, acknowledgedCount: 1, unacknowledgedCount: 1, acknowledgedResidents: ['Apartment Resident'] });
+
+      const edited = await request(app.getHttpServer()).patch(`/api/buildings/${buildingId}/announcements/${announcementId}`).set('Authorization', `Bearer ${ownerToken}`).send({ title: 'Updated Assembly Notice', content: 'Updated details' }).expect(200);
+      expect(edited.body.announcement).toMatchObject({ creatorId: original?.creatorId, publishedAt: original?.publishedAt.toISOString(), title: 'Updated Assembly Notice' });
+      expect(await prisma.notification.count({ where: { workspaceId: buildingId, dedupeKey: { startsWith: `bldg:announcement:${announcementId}:published:` } } })).toBe(2);
+      expect(await prisma.announcementAcknowledgement.count({ where: { announcementId } })).toBe(1);
+
+      await request(app.getHttpServer()).delete(`/api/buildings/${buildingId}/announcements/${announcementId}`).set('Authorization', `Bearer ${ownerToken}`).expect(200);
+      await request(app.getHttpServer()).get(`/api/buildings/${buildingId}/announcements/${announcementId}`).set('Authorization', `Bearer ${residentToken}`).expect(404);
+      expect(await prisma.announcementAcknowledgement.count({ where: { announcementId } })).toBe(1);
+    });
+
+    it('denies provider and resident announcement mutations and inaccessible audience acknowledgements', async () => {
+      await request(app.getHttpServer()).post(`/api/buildings/${buildingId}/announcements`).set('Authorization', `Bearer ${residentToken}`).send({ title: 'Unauthorized', content: 'No' }).expect(403);
+      const privateNotice = await request(app.getHttpServer()).post(`/api/buildings/${buildingId}/announcements`).set('Authorization', `Bearer ${ownerToken}`).send({ title: 'Board only', content: 'Private board notice', targetAudience: 'BOARD_ONLY' }).expect(201);
+      await request(app.getHttpServer()).post(`/api/buildings/${buildingId}/announcements/${privateNotice.body.announcement.id}/acknowledge`).set('Authorization', `Bearer ${residentToken}`).send({}).expect(404);
     });
   });
 
@@ -663,11 +773,13 @@ describe('Nestora Buildings (e2e)', () => {
 
       const report = res.body.report;
       expect(report.summary.totalExpenses).toBe(500.0);
-      expect(report.summary.totalBilled).toBe(500.0);
-      expect(report.summary.totalCollected).toBe(300.0); // Apt 101 paid 300
-      expect(report.summary.totalOutstanding).toBe(200.0); // Apt 102 unpaid 200
-      expect(report.summary.collectionRate).toBe(60.0); // 300 / 500 = 60%
-      expect(report.unitBalances.length).toBe(2);
+      expect(report.summary.totalBilled).toBe(1707.64); // 857.14 dues + 850.50 separate apartment rent
+      expect(report.summary.totalCollected).toBe(250.0); // Apt 101 paid its monthly dues
+      expect(report.summary.totalOutstanding).toBe(1457.64); // Apt 102, five late apartments, and Apt 101 rent remain unpaid
+      expect(report.summary.collectionRate).toBe(14.64);
+      expect(report.financialCategories.monthlyDues.billed).toBe(857.14);
+      expect(report.financialCategories.rent.billed).toBe(850.5);
+      expect(report.unitBalances.length).toBe(8);
     });
   });
 
@@ -689,14 +801,24 @@ describe('Nestora Buildings (e2e)', () => {
       expect(res.body.meeting.title).toBe('Assemblée Générale Ordinaire 2026');
     });
 
+    it('PATCH /api/buildings/:workspaceId/meetings/:id - persists meeting edits', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/api/buildings/${buildingId}/meetings/${meetingId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ title: 'Updated Assembly', description: 'Updated agenda' })
+        .expect(200);
+      expect(res.body.meeting.title).toBe('Updated Assembly');
+      expect(res.body.meeting.description).toBe('Updated agenda');
+    });
+
     it('POST /api/buildings/:workspaceId/meetings/:id/votes - creates vote resolution', async () => {
       const res = await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/meetings/${meetingId}/votes`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
           title: 'Résolution 1: Renouvellement du contrat ascenseur',
-          startDate: '2026-01-01T00:00:00Z',
-          endDate: '2026-12-31T23:59:59Z',
+          startDate: new Date(Date.now() - 60_000).toISOString(),
+          endDate: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
         })
         .expect(201);
 
@@ -718,6 +840,17 @@ describe('Nestora Buildings (e2e)', () => {
       expect(res.body.choice).toBe('FOR');
     });
 
+    it('GET /api/buildings/:workspaceId/meetings - returns only the resident’s persisted ballot while open', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/meetings`)
+        .set('Authorization', `Bearer ${residentToken}`)
+        .expect(200);
+      const vote = res.body.meetings.find((meeting: any) => meeting.id === meetingId).votes.find((item: any) => item.id === voteId);
+      expect(vote.userVote).toBe('FOR');
+      expect(vote.responses).toEqual([]);
+      expect(vote._count.responses).toBe(0);
+    });
+
     it('POST /api/buildings/:workspaceId/votes/:id/respond - prevents duplicate votes', async () => {
       await request(app.getHttpServer())
         .post(`/api/buildings/${buildingId}/votes/${voteId}/respond`)
@@ -729,6 +862,15 @@ describe('Nestora Buildings (e2e)', () => {
     });
 
     it('GET /api/buildings/:workspaceId/votes/:id/results - returns tabulated vote results', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/votes/${voteId}/results`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .patch(`/api/buildings/${buildingId}/votes/${voteId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ status: 'CLOSED' })
+        .expect(200);
       const res = await request(app.getHttpServer())
         .get(`/api/buildings/${buildingId}/votes/${voteId}/results`)
         .set('Authorization', `Bearer ${ownerToken}`)
@@ -738,6 +880,18 @@ describe('Nestora Buildings (e2e)', () => {
       expect(res.body.results.for.count).toBe(1);
       expect(res.body.results.for.percentage).toBe(100);
       expect(res.body.results.isApproved).toBe(true);
+    });
+
+    it('DELETE /api/buildings/:workspaceId/meetings/:id - removes a meeting from the workspace list', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/buildings/${buildingId}/meetings/${meetingId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      const res = await request(app.getHttpServer())
+        .get(`/api/buildings/${buildingId}/meetings`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      expect(res.body.meetings.some((meeting: any) => meeting.id === meetingId)).toBe(false);
     });
   });
 });

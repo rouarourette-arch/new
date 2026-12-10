@@ -409,26 +409,21 @@ describe('WorkspacesService', () => {
       );
     });
 
-    it('allows the platform-admin policy to select a workspace without membership', async () => {
+    it('requires a platform administrator to have membership before selecting a household', async () => {
       mockPrisma.workspace.findUnique.mockResolvedValue({
-        id: 'ws-archived',
-        name: 'Archived workspace',
-        status: 'ARCHIVED',
+        id: 'private-home',
+        name: 'Private household',
+        status: 'ACTIVE',
         createdAt: new Date(),
         building: null,
-        household: { workspaceId: 'ws-archived', name: 'Archived workspace' },
+        household: { workspaceId: 'private-home', name: 'Private household' },
         _count: { memberships: 0 },
       });
 
-      const result = await service.selectWorkspace(
-        'ws-archived',
-        'platform-admin',
-        true,
-      );
-
-      expect(result.myMembership.role).toBe('PLATFORM_ADMIN');
-      expect(result.myMembership.permissions).toEqual(['*']);
-      expect(mockPrisma.membership.findUnique).not.toHaveBeenCalled();
+      mockPrisma.membership.findUnique.mockResolvedValue(null);
+      await expect(service.selectWorkspace('private-home', 'platform-admin', true))
+        .rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.membership.findUnique).toHaveBeenCalled();
     });
   });
 
@@ -546,6 +541,37 @@ describe('WorkspacesService', () => {
       await expect(
         service.update('ws-1', 'resident-user', { name: 'Hack Name' }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('does not let a platform administrator manage a private household without membership', async () => {
+      mockPrisma.workspace.findUnique.mockResolvedValue({
+        id: 'private-home',
+        status: 'ACTIVE',
+        household: { workspaceId: 'private-home' },
+      });
+
+      await expect(
+        service.update('private-home', 'platform-admin', { name: 'Changed' }, true),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.membership.findUnique).not.toHaveBeenCalled();
+      expect(mockPrisma.workspace.update).not.toHaveBeenCalled();
+    });
+
+    it('does not let PROVIDER members edit household settings even with a workspace edit permission', async () => {
+      mockPrisma.workspace.findUnique.mockResolvedValue({
+        id: 'private-home',
+        status: 'ACTIVE',
+        household: { workspaceId: 'private-home' },
+      });
+      mockPrisma.membership.findUnique.mockResolvedValue({
+        status: 'ACTIVE',
+        role: { name: 'PROVIDER', permissions: [{ code: 'workspace:edit' }] },
+      });
+
+      await expect(
+        service.update('private-home', 'provider-user', { isDiscoverable: true }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.workspace.update).not.toHaveBeenCalled();
     });
   });
 

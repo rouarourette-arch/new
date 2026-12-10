@@ -27,6 +27,9 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  avatarUrl?: string | null;
+  phone?: string | null;
+  emergencyContact?: { name?: string | null; relation?: string | null; phone?: string | null } | null;
   role?: string;
   isPlatformAdmin?: boolean;
   onboardingJourney?: 'OWNER' | 'LIVING_MEMBER' | 'BUILDINGS_MEMBER' | 'PROVIDER' | null;
@@ -49,6 +52,9 @@ interface BackendUser {
   fullName?: string;
   name?: string;
   email: string;
+  avatar?: string | null;
+  phone?: string | null;
+  emergencyContact?: AuthUser['emergencyContact'];
   role?: string;
   isPlatformAdmin?: boolean;
   platformAdmin?: boolean;
@@ -69,6 +75,9 @@ function normalizeUser(user: BackendUser): AuthUser {
     id: user.id,
     name: user.fullName || user.name || '',
     email: user.email,
+    avatarUrl: user.avatar ?? null,
+    phone: user.phone ?? null,
+    emergencyContact: user.emergencyContact ?? null,
     role: user.role,
     isPlatformAdmin: user.isPlatformAdmin === true || user.platformAdmin === true,
     onboardingJourney: user.onboardingJourney ?? null,

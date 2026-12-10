@@ -48,5 +48,15 @@ export class UpdateNotificationPreferencesDto {
   @IsOptional()
   @IsBoolean()
   pushNotifications?: boolean;
+
+  @ApiPropertyOptional({ description: 'Enable or disable household bill reminders', example: true })
+  @IsOptional()
+  @IsBoolean()
+  billReminders?: boolean;
+
+  @ApiPropertyOptional({ description: 'Enable or disable household reminder notifications', example: true })
+  @IsOptional()
+  @IsBoolean()
+  reminderNotifications?: boolean;
 }
 

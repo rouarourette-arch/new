@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   MembershipStatus,
@@ -12,13 +13,14 @@ import {
 } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UpdateMembershipDto } from './dto/update-membership.dto.js';
+import { ContributionPointsService } from '../living/contribution-points/contribution-points.service.js';
 
 const MEMBER_VIEW = {
   id: true,
   userId: true,
   status: true,
   joinedAt: true,
-  user: { select: { id: true, fullName: true, email: true, avatar: true, phone: true } },
+  user: { select: { id: true, fullName: true, email: true, avatar: true, phone: true, emergencyContactName: true, emergencyContactRelation: true, emergencyContactPhone: true } },
   role: {
     select: {
       id: true,
@@ -31,15 +33,27 @@ const MEMBER_VIEW = {
 
 @Injectable()
 export class MembershipsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly pointsService: ContributionPointsService;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() contributionPoints?: ContributionPointsService,
+  ) {
+    this.pointsService = contributionPoints ?? new ContributionPointsService(prisma);
+  }
 
   async findAll(workspaceId: string) {
-    const memberships = await this.prisma.membership.findMany({
-      where: { workspaceId },
-      select: MEMBER_VIEW,
-      orderBy: [{ status: 'asc' }, { joinedAt: 'asc' }],
-    });
-    return memberships.map((membership) => this.present(membership));
+    const [memberships, totals] = await Promise.all([
+      this.prisma.membership.findMany({
+        where: { workspaceId },
+        select: MEMBER_VIEW,
+        orderBy: [{ status: 'asc' }, { joinedAt: 'asc' }],
+      }),
+      this.pointsService.getMemberTotals(workspaceId),
+    ]);
+    return memberships.map((membership) =>
+      this.present(membership, totals[membership.userId] ?? 0),
+    );
   }
 
   async findOne(workspaceId: string, memberId: string) {
@@ -48,7 +62,8 @@ export class MembershipsService {
       select: MEMBER_VIEW,
     });
     if (!membership) throw new NotFoundException('Membership not found');
-    return this.present(membership);
+    const totals = await this.pointsService.getMemberTotals(workspaceId);
+    return this.present(membership, totals[membership.userId] ?? 0);
   }
 
   async update(
@@ -159,6 +174,9 @@ export class MembershipsService {
         }
         if (targetRole.name === 'MANAGER' && operator?.role.name !== 'OWNER') {
           throw new ForbiddenException('Only the workspace OWNER may assign MANAGER');
+        }
+        if (targetRole.name === 'MANAGER' && !workspace.building) {
+          throw new BadRequestException('MANAGER is only valid in a BUILDING workspace');
         }
         if (membership.role.name === 'MANAGER' && targetRole.name !== 'MANAGER' &&
           !isPlatformAdmin && operator?.role.name !== 'OWNER') {
@@ -308,14 +326,24 @@ export class MembershipsService {
     userId: string;
     status: MembershipStatus;
     joinedAt: Date | null;
-    user: { id: string; fullName: string; email: string; avatar: string | null; phone: string | null };
+    user: {
+      id: string;
+      fullName: string;
+      email: string;
+      avatar: string | null;
+      phone: string | null;
+      emergencyContactName: string | null;
+      emergencyContactRelation: string | null;
+      emergencyContactPhone: string | null;
+    };
     role: { id: string; name: string; isCustom: boolean; permissions: { id: string; code: string }[] };
-  }) {
+  }, contributionPoints = 0) {
     return {
       id: membership.id,
       userId: membership.userId,
       status: membership.status,
       joinedAt: membership.joinedAt,
+      contributionPoints,
       user: membership.user,
       role: {
         id: membership.role.id,

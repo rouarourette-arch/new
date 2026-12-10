@@ -28,6 +28,9 @@ export const UserProfilePage: React.FC = () => {
   const [email, setEmail] = useState(currentUser?.email);
   const [phone, setPhone] = useState(currentUser?.phone || '');
   const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || '');
+  const [emergencyName, setEmergencyName] = useState(currentUser?.emergencyContact?.name || '');
+  const [emergencyRelation, setEmergencyRelation] = useState(currentUser?.emergencyContact?.relation || '');
+  const [emergencyPhone, setEmergencyPhone] = useState(currentUser?.emergencyContact?.phone || '');
 
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -39,6 +42,9 @@ export const UserProfilePage: React.FC = () => {
     setEmail(currentUser?.email);
     setPhone(currentUser?.phone || '');
     setAvatarUrl(currentUser?.avatarUrl || '');
+    setEmergencyName(currentUser?.emergencyContact?.name || '');
+    setEmergencyRelation(currentUser?.emergencyContact?.relation || '');
+    setEmergencyPhone(currentUser?.emergencyContact?.phone || '');
   }, [currentUser]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -51,6 +57,7 @@ export const UserProfilePage: React.FC = () => {
         email,
         phone,
         avatarUrl,
+        emergencyContact: { name: emergencyName, relation: emergencyRelation, phone: emergencyPhone },
       });
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 3500);
@@ -58,6 +65,34 @@ export const UserProfilePage: React.FC = () => {
       setErrorMessage(err?.response?.data?.message || err?.message || 'Failed to update profile');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handlePhotoUpload = async (file: File) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setErrorMessage('Choose a PNG, JPEG, or WebP image up to 2 MB.');
+      return;
+    }
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('Photo conversion failed.')), 'image/jpeg', 0.82));
+      if (blob.size > 60 * 1024) throw new Error('Photo could not be optimized below the profile upload limit.');
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setAvatarUrl(reader.result);
+          setErrorMessage(null);
+        }
+      };
+      reader.onerror = () => setErrorMessage('The selected photo could not be read.');
+      reader.readAsDataURL(blob);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'The selected photo could not be processed.');
     }
   };
 
@@ -92,8 +127,9 @@ export const UserProfilePage: React.FC = () => {
         <div className="space-y-6">
           <Card className="text-center space-y-4">
             <div className="relative inline-block">
+              <div aria-label="Profile image unavailable" className="absolute inset-0 h-24 w-24 rounded-full border-4 border-[#E7EFE8] bg-[#F3F5F2] dark:border-[#354A3D] dark:bg-[#1D2A23]" />
               {currentUser?.avatarUrl ? (
-                <img src={currentUser.avatarUrl} alt={currentUser.name} className="w-24 h-24 rounded-full object-cover mx-auto border-4 border-[#E7EFE8] dark:border-[#354A3D] shadow-md" />
+                <img src={currentUser.avatarUrl} alt={currentUser.name} onError={(event) => { event.currentTarget.style.display = 'none'; }} className="relative w-24 h-24 rounded-full object-cover mx-auto border-4 border-[#E7EFE8] dark:border-[#354A3D] shadow-md" />
               ) : (
                 <div aria-label="Profile image unavailable" className="w-24 h-24 rounded-full mx-auto border-4 border-[#E7EFE8] dark:border-[#354A3D] bg-[#F3F5F2] dark:bg-[#1D2A23]" />
               )}
@@ -208,12 +244,19 @@ export const UserProfilePage: React.FC = () => {
                 onChange={(e) => setPhone(e?.target?.value)}
                 placeholder="+1 (415) 000-0000"
               />
-              <Input
-                label="Profile Picture URL"
-                value={avatarUrl}
-                onChange={(e) => setAvatarUrl(e?.target?.value)}
-                placeholder="https://images.unsplash.com/..."
-              />
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-[#202B25] dark:text-[#F1F4F0]" htmlFor="profile-photo">Profile Photo</label>
+                <input id="profile-photo" type="file" accept="image/png,image/jpeg,image/webp" className="block w-full text-xs" onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void handlePhotoUpload(file);
+                  event.currentTarget.value = '';
+                }} />
+                {avatarUrl && <img src={avatarUrl} alt="Profile photo preview" className="h-16 w-16 rounded-full border object-cover" onError={() => setErrorMessage('The saved profile photo could not be displayed.')} />}
+                <Input label="Or enter a photo URL" value={avatarUrl.startsWith('data:image/') ? '' : avatarUrl} onChange={(e) => setAvatarUrl(e?.target?.value)} placeholder="https://…" />
+              </div>
+              <Input label="Emergency Contact Name" value={emergencyName} onChange={(e) => setEmergencyName(e?.target?.value)} />
+              <Input label="Relationship" value={emergencyRelation} onChange={(e) => setEmergencyRelation(e?.target?.value)} />
+              <Input label="Emergency Contact Phone" value={emergencyPhone} onChange={(e) => setEmergencyPhone(e?.target?.value)} />
               <Input
                 label="Default Residence / Room"
                 value=""

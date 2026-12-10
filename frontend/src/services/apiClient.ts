@@ -271,6 +271,25 @@ class ApiClient {
     });
   }
 
+  public async getBlob(endpoint: string, params?: Record<string, unknown>): Promise<Blob> {
+    const url = this.formatUrl(endpoint, params);
+    const headers = this.buildHeaders();
+    let response: Response;
+    try {
+      response = await fetch(url, { method: 'GET', headers, credentials: 'include' });
+    } catch (error) {
+      throw new ApiError(error instanceof Error ? error.message : 'Network error connecting to Nestora backend', 0);
+    }
+    if (!response.ok) {
+      const data = await this.parseResponse(response);
+      const { message, details } = this.extractError(data);
+      const apiError = new ApiError(message, response.status, details);
+      if (response.status === 401 && !endpoint.includes('/auth/login')) this.notifyUnauthorized(apiError);
+      throw apiError;
+    }
+    return response.blob();
+  }
+
   public post<T>(
     endpoint: string,
     body?: unknown,

@@ -13,6 +13,7 @@ export interface BarChartProps {
   secondaryColor?: string;
   primaryLabel?: string;
   secondaryLabel?: string;
+  currencyPrefix?: string;
 }
 
 export const BarChart: React.FC<BarChartProps> = ({
@@ -22,6 +23,7 @@ export const BarChart: React.FC<BarChartProps> = ({
   secondaryColor = '#D9A66F',
   primaryLabel = 'Actual',
   secondaryLabel = 'Budgeted',
+  currencyPrefix = 'TND ',
 }) => {
   const maxValue = Math.max(
     ...data.map((d) => Math.max(d.value, d.secondaryValue || 0)),
@@ -63,7 +65,7 @@ export const BarChart: React.FC<BarChartProps> = ({
                   }}
                 >
                   <div className="opacity-0 group-hover:opacity-100 absolute -top-8 left-1/2 -translate-x-1/2 bg-[#202B25] text-white text-[10px] py-1 px-1.5 rounded pointer-events-none whitespace-nowrap z-10 transition-opacity">
-                    ${item.value}
+                    {currencyPrefix}{item.value}
                   </div>
                 </div>
 
@@ -76,7 +78,7 @@ export const BarChart: React.FC<BarChartProps> = ({
                     }}
                   >
                     <div className="opacity-0 group-hover:opacity-100 absolute -top-8 left-1/2 -translate-x-1/2 bg-[#202B25] text-white text-[10px] py-1 px-1.5 rounded pointer-events-none whitespace-nowrap z-10 transition-opacity">
-                      ${item.secondaryValue}
+                      {currencyPrefix}{item.secondaryValue}
                     </div>
                   </div>
                 )}

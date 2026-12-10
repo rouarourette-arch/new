@@ -17,7 +17,7 @@ import { InvitationStatus } from '../../../generated/prisma/client.js';
 
 const INVITATION_EXPIRY_DAYS = 7;
 
-const FORBIDDEN_INVITATION_ROLES = ['OWNER', 'MANAGER', 'PLATFORM_ADMIN', 'PROVIDER'];
+const FORBIDDEN_INVITATION_ROLES = ['OWNER', 'MANAGER', 'PLATFORM_ADMIN'];
 
 @Injectable()
 export class InvitationsService {
@@ -60,7 +60,7 @@ export class InvitationsService {
   }
 
   private validateInvitationRole(roleName: string): void {
-    if (FORBIDDEN_INVITATION_ROLES.includes(roleName.toUpperCase()) || roleName.toUpperCase().startsWith('PLATFORM_')) {
+    if (FORBIDDEN_INVITATION_ROLES.includes(roleName.toUpperCase()) || roleName.toUpperCase().startsWith('PLATFORM_') || roleName.toUpperCase() === 'PROVIDER') {
       throw new ForbiddenException(
         'This role cannot be assigned through an invitation',
       );
@@ -118,9 +118,7 @@ export class InvitationsService {
       }
     }
 
-    const defaultRoleName = workspace.building
-      ? 'RESIDENT'
-      : 'ROOMMATE';
+    const defaultRoleName = workspace.building ? 'RESIDENT' : 'ROOMMATE';
 
     const role = dto.roleId
       ? await this.prisma.role.findFirst({
@@ -204,7 +202,14 @@ export class InvitationsService {
           data: { email, tokenHash, status: InvitationStatus.PENDING, expiresAt, workspaceId, roleId: role.id, invitedById: inviterUserId, invitedUserId: existingUser?.id ?? null },
           include: { workspace: { select: { id: true, name: true } }, role: { select: { id: true, name: true } } },
         });
-        if (existingUser) await this.notifications.createNotificationInTransaction(tx, existingUser.id, 'Workspace Invitation', `You have been invited to join "${workspace.name}".`, 'INVITATION', workspaceId);
+        if (existingUser) await this.notifications.createNotificationInTransaction(
+          tx,
+          existingUser.id,
+          'Workspace Invitation',
+          `You have been invited to join "${workspace.name}". Open the invitation to review and accept it.`,
+          'INVITATION',
+          workspaceId,
+        );
         await tx.auditLog.create({ data: { action: 'INVITATION_CREATED', entityType: 'INVITATION', entityId: created.id, userId: inviterUserId, workspaceId } });
         return created;
       });
@@ -378,14 +383,14 @@ export class InvitationsService {
         );
       }
 
-      this.validateInvitationRole(invitation.role.name);
+      const roleName = invitation.role.name.toUpperCase();
+      this.validateInvitationRole(roleName);
       if (invitation.workspace.status !== 'ACTIVE') {
         throw new ConflictException('Workspace is not active');
       }
       if (invitation.role.workspaceId !== null && invitation.role.workspaceId !== invitation.workspaceId) {
         throw new ForbiddenException('Invitation role is not valid for this workspace');
       }
-      const roleName = invitation.role.name.toUpperCase();
       const expectedGlobalRole = invitation.workspace.building ? 'RESIDENT' : 'ROOMMATE';
       if ((invitation.role.workspaceId === null && roleName !== expectedGlobalRole) ||
         (invitation.role.workspaceId === invitation.workspaceId && !invitation.role.isCustom)) {

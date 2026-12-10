@@ -14,6 +14,20 @@ export class ProvidersService {
     return this.prisma.providerProfile.findUnique({ where: { userId } });
   }
 
+  async myReviews(userId: string) {
+    const provider = await this.prisma.serviceProvider.findUnique({ where: { userId }, select: { id: true } });
+    if (!provider) return [];
+    return this.prisma.providerReview.findMany({
+      where: { serviceProviderId: provider.id },
+      include: {
+        author: { select: { id: true, fullName: true } },
+        building: { select: { id: true, name: true } },
+        intervention: { select: { id: true, maintenanceRequest: { select: { id: true, title: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
   async saveProfile(userId: string, dto: ProviderProfileDto) {
     const user = await this.prisma.user.findFirst({ where: { id: userId, isActive: true }, select: { id: true } });
     if (!user) throw new ForbiddenException('Active account required');
@@ -89,7 +103,7 @@ export class ProvidersService {
         assignmentId: assignment.id,
         workspace: { id: workspace.id, name: workspace.name, type: workspace.building ? 'BUILDING' : 'LIVING' },
         role: 'PROVIDER',
-        capabilities: ['INTERVENTION_VIEW_ASSIGNED', 'INTERVENTION_UPDATE_ASSIGNED'],
+        capabilities: workspace.building ? ['INTERVENTION_VIEW_ASSIGNED', 'INTERVENTION_UPDATE_ASSIGNED'] : ['LIVING_MAINTENANCE_VIEW_ASSIGNED', 'LIVING_MAINTENANCE_UPDATE_ASSIGNED'],
       };
     });
   }
@@ -116,16 +130,17 @@ export class ProvidersService {
     return workspace;
   }
 
-  async listWorkspaceRequests(workspaceId: string, userId: string, isPlatformAdmin: boolean) {
+  async listWorkspaceRequests(workspaceId: string, userId: string, isPlatformAdmin: boolean, status: 'PENDING' | 'APPROVED' = 'PENDING') {
+    if (!['PENDING', 'APPROVED'].includes(status)) throw new BadRequestException('Only pending or approved provider assignments may be listed');
     await this.authorizeReviewer(workspaceId, userId, isPlatformAdmin);
-    return this.prisma.providerAssignment.findMany({ where: { workspaceId, status: ProviderAssignmentStatus.PENDING }, include: { providerProfile: { select: { id: true, displayName: true, companyName: true, contactName: true, phone: true, serviceCategories: true, description: true } } }, orderBy: { createdAt: 'asc' } });
+    return this.prisma.providerAssignment.findMany({ where: { workspaceId, status }, include: { providerProfile: { select: { id: true, displayName: true, companyName: true, contactName: true, phone: true, serviceCategories: true, description: true } } }, orderBy: { createdAt: 'asc' } });
   }
 
   async decide(workspaceId: string, assignmentId: string, userId: string, decision: 'APPROVED' | 'REJECTED' | 'REVOKED', dto: ProviderAssignmentDecisionDto, isPlatformAdmin: boolean) {
     await this.authorizeReviewer(workspaceId, userId, isPlatformAdmin);
     if (decision === 'REJECTED' && !dto.rejectionReason?.trim()) throw new BadRequestException('A rejection reason is required');
     const result = await this.prisma.$transaction(async tx => {
-      const assignment = await tx.providerAssignment.findFirst({ where: { id: assignmentId, workspaceId }, include: { providerProfile: { include: { user: { select: { id: true, isActive: true } } } }, workspace: { select: { status: true, allowProviderAssignments: true } } } });
+      const assignment = await tx.providerAssignment.findFirst({ where: { id: assignmentId, workspaceId }, include: { providerProfile: { include: { user: { select: { id: true, isActive: true, email: true } } } }, workspace: { select: { status: true, allowProviderAssignments: true, building: { select: { workspaceId: true } } } } } });
       if (!assignment) throw new NotFoundException('Assignment not found');
       if (assignment.providerProfile.user.id === userId) throw new ForbiddenException('Providers cannot review their own assignment requests');
       if (decision === 'APPROVED' && (assignment.workspace.status !== WorkspaceStatus.ACTIVE || !assignment.workspace.allowProviderAssignments || !assignment.providerProfile.isActive || !assignment.providerProfile.user.isActive)) throw new BadRequestException('Workspace and provider profile must be active and accepting assignments');
@@ -137,6 +152,50 @@ export class ProvidersService {
       const changed = await tx.providerAssignment.updateMany({ where: { id: assignmentId, workspaceId, status: expected }, data: { status: decision, reviewerId: userId, reviewedAt: new Date(), ...(decision === 'REJECTED' ? { rejectionReason: dto.rejectionReason!.trim() } : {}), ...(decision === 'REVOKED' ? { revokedAt: new Date() } : {}) } });
       if (!changed.count) throw new ConflictException('Assignment status changed; refresh and try again');
       const updated = await tx.providerAssignment.findUniqueOrThrow({ where: { id: assignmentId } });
+      if (decision === 'APPROVED') {
+        const household = await tx.household.findUnique({ where: { workspaceId }, select: { workspaceId: true } });
+        if (assignment.workspace.building) {
+          const providerUserId = assignment.providerProfile.user.id;
+          const providerEmail = assignment.providerProfile.user.email;
+          const existingProvider = await tx.serviceProvider.findFirst({
+            where: { email: { equals: providerEmail, mode: 'insensitive' } },
+            select: { id: true, userId: true },
+          });
+          if (existingProvider?.userId && existingProvider.userId !== providerUserId) {
+            throw new ConflictException('A service-provider record with this email is linked to another account');
+          }
+          const providerData = {
+            userId: providerUserId,
+            companyName: assignment.providerProfile.companyName || assignment.providerProfile.displayName,
+            contactName: assignment.providerProfile.contactName,
+            phone: assignment.providerProfile.phone,
+            email: providerEmail,
+          };
+          if (existingProvider) {
+            await tx.serviceProvider.update({ where: { id: existingProvider.id }, data: providerData });
+          } else {
+            await tx.serviceProvider.create({ data: providerData });
+          }
+        }
+        if (household) {
+          const role = await tx.role.upsert({
+            where: { workspaceId_name: { workspaceId, name: 'PROVIDER' } },
+            create: {
+              name: 'PROVIDER', description: 'Living household service provider', isCustom: false, workspaceId,
+              permissions: { connect: [{ code: 'living:maintenance:view_assigned' }, { code: 'living:maintenance:update_assigned' }] },
+            },
+            update: {
+              permissions: { set: [{ code: 'living:maintenance:view_assigned' }, { code: 'living:maintenance:update_assigned' }] },
+            },
+            select: { id: true },
+          });
+          await tx.membership.upsert({
+            where: { userId_workspaceId: { userId: assignment.providerProfile.user.id, workspaceId } },
+            create: { userId: assignment.providerProfile.user.id, workspaceId, roleId: role.id, status: 'ACTIVE' },
+            update: { roleId: role.id, status: 'ACTIVE' },
+          });
+        }
+      }
       await tx.providerAssignmentEvent.create({ data: { assignmentId, actorId: userId, status: decision, reason: decision === 'REJECTED' ? dto.rejectionReason!.trim() : null } });
       await tx.auditLog.create({ data: { action: `PROVIDER_ASSIGNMENT_${decision}`, entityType: 'PROVIDER_ASSIGNMENT', entityId: assignmentId, userId, workspaceId } });
       const messages = { APPROVED: 'Your provider assignment request was approved.', REJECTED: 'Your provider assignment request was rejected.', REVOKED: 'Your provider assignment was revoked.' };
@@ -147,15 +206,40 @@ export class ProvidersService {
   }
 
   private async assertActiveAssignment(tx: Prisma.TransactionClient, userId: string, assignmentId: string) {
-    const assignment = await tx.providerAssignment.findFirst({ where: { id: assignmentId, status: ProviderAssignmentStatus.APPROVED, workspace: { status: WorkspaceStatus.ACTIVE }, providerProfile: { userId, isActive: true, user: { isActive: true } } } });
+    const assignment = await tx.providerAssignment.findFirst({ where: { id: assignmentId, status: ProviderAssignmentStatus.APPROVED, workspace: { status: WorkspaceStatus.ACTIVE }, providerProfile: { userId, isActive: true, user: { isActive: true } } }, include: { workspace: { select: { household: { select: { workspaceId: true } } } } } });
     if (!assignment) throw new ForbiddenException('An active approved provider assignment is required');
+    if (assignment.workspace.household) {
+      const membership = await tx.membership.findUnique({ where: { userId_workspaceId: { userId, workspaceId: assignment.workspaceId } }, include: { role: { include: { permissions: true } } } });
+      const requiredPermission = 'living:maintenance:view_assigned';
+      if (!membership || membership.status !== 'ACTIVE' || membership.role.name !== 'PROVIDER' || !membership.role.permissions.some(permission => permission.code === requiredPermission)) throw new ForbiddenException('Living Provider membership and assigned-request permission are required');
+    }
     return assignment;
   }
 
   async operations(userId: string, assignmentId: string) {
     return this.prisma.$transaction(async tx => {
       const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
-      return tx.intervention.findMany({ where: { maintenanceRequest: { buildingId: assignment.workspaceId }, serviceProvider: { userId } }, select: { id: true, instructions: true, plannedDate: true, status: true, progress: true, completedAt: true, maintenanceRequest: { select: { id: true, title: true, description: true, category: true, priority: true, status: true } } }, orderBy: { plannedDate: 'desc' } });
+      const workspace = await tx.workspace.findUnique({ where: { id: assignment.workspaceId }, select: { household: { select: { workspaceId: true } } } });
+      if (workspace?.household) {
+        return tx.householdMaintenance.findMany({ where: { householdId: assignment.workspaceId, providerAssignmentId: assignment.id }, select: { id: true, title: true, description: true, category: true, urgency: true, room: true, status: true, resolvedAt: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
+      }
+      const interventions = await tx.intervention.findMany({ where: { maintenanceRequest: { buildingId: assignment.workspaceId }, serviceProvider: { userId } }, select: { id: true, instructions: true, plannedDate: true, status: true, progress: true, completedAt: true, maintenanceRequest: { select: { id: true, title: true, description: true, category: true, priority: true, status: true, locationLabel: true, apartment: { select: { number: true } } } } }, orderBy: { plannedDate: 'desc' } });
+      const interventionIds = interventions.map(intervention => intervention.id);
+      const history = interventionIds.length ? await tx.auditLog.findMany({
+        where: { entityType: 'INTERVENTION', entityId: { in: interventionIds }, workspaceId: assignment.workspaceId },
+        select: { id: true, entityId: true, action: true, createdAt: true, user: { select: { id: true, fullName: true } } },
+        orderBy: { createdAt: 'asc' },
+      }) : [];
+      return interventions.map(intervention => ({ ...intervention, history: history.filter(event => event.entityId === intervention.id) }));
+    });
+  }
+
+  async householdRequests(userId: string, assignmentId: string) {
+    return this.prisma.$transaction(async tx => {
+      const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
+      const household = await tx.household.findUnique({ where: { workspaceId: assignment.workspaceId }, select: { workspaceId: true } });
+      if (!household) throw new NotFoundException('Living assignment not found');
+      return tx.householdMaintenance.findMany({ where: { householdId: household.workspaceId, providerAssignmentId: assignment.id }, select: { id: true, title: true, description: true, category: true, urgency: true, room: true, status: true, resolvedAt: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
     });
   }
 
@@ -164,11 +248,37 @@ export class ProvidersService {
       const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
       const intervention = await tx.intervention.findFirst({ where: { id: interventionId, maintenanceRequest: { buildingId: assignment.workspaceId }, serviceProvider: { userId } } });
       if (!intervention) throw new NotFoundException('Assigned intervention not found');
+      if (['COMPLETED', 'CANCELLED'].includes(intervention.status)) throw new BadRequestException('This intervention is already closed');
+      if (dto.status === 'CANCELLED' || dto.status === 'SCHEDULED') throw new BadRequestException('Providers can only start or complete assigned work');
+      if ((dto.status === 'COMPLETED' || dto.progress === 100) && intervention.status !== 'IN_PROGRESS') throw new BadRequestException('Start the intervention before marking the work completed');
       const complete = dto.status === 'COMPLETED' || dto.progress === 100;
       const updated = await tx.intervention.update({ where: { id: interventionId }, data: { ...(dto.status ? { status: complete ? 'COMPLETED' : dto.status } : {}), ...(dto.progress !== undefined ? { progress: complete ? 100 : dto.progress } : {}), ...(dto.instructions ? { instructions: dto.instructions.trim() } : {}), ...(complete ? { completedAt: new Date() } : {}) }, select: { id: true, instructions: true, plannedDate: true, status: true, progress: true, completedAt: true, maintenanceRequestId: true } });
-      if (complete) await tx.maintenanceRequest.update({ where: { id: intervention.maintenanceRequestId }, data: { status: 'COMPLETED' } });
+      // Provider completion is a handoff to management; only management can confirm the request.
+      if (complete) await tx.maintenanceRequest.update({ where: { id: intervention.maintenanceRequestId }, data: { status: 'IN_PROGRESS' } });
       else if (dto.status === 'IN_PROGRESS' || (dto.progress !== undefined && dto.progress > 0)) await tx.maintenanceRequest.update({ where: { id: intervention.maintenanceRequestId }, data: { status: 'IN_PROGRESS' } });
-      await tx.auditLog.create({ data: { action: 'PROVIDER_INTERVENTION_UPDATED', entityType: 'INTERVENTION', entityId: interventionId, userId, workspaceId: assignment.workspaceId } });
+      await tx.auditLog.create({ data: { action: `INTERVENTION_STATUS_${intervention.status}_TO_${updated.status}`, entityType: 'INTERVENTION', entityId: interventionId, userId, workspaceId: assignment.workspaceId } });
+      return updated;
+    });
+  }
+
+  async updateLivingRequest(userId: string, assignmentId: string, requestId: string, status: string) {
+    if (!['IN_PROGRESS', 'RESOLVED'].includes(status)) throw new BadRequestException('Living providers may set assigned requests to IN_PROGRESS or RESOLVED');
+    return this.prisma.$transaction(async tx => {
+      const assignment = await this.assertActiveAssignment(tx, userId, assignmentId);
+      if (assignment.workspaceId && assignment.workspace?.household) {
+        const membership = await tx.membership.findUnique({ where: { userId_workspaceId: { userId, workspaceId: assignment.workspaceId } }, include: { role: { include: { permissions: true } } } });
+        if (!membership?.role.permissions.some(permission => permission.code === 'living:maintenance:update_assigned')) throw new ForbiddenException('Living assigned-request update permission is required');
+      }
+      const request = await tx.householdMaintenance.findFirst({ where: { id: requestId, householdId: assignment.workspaceId, providerAssignmentId: assignment.id } });
+      if (!request) throw new NotFoundException('Assigned household request not found');
+      if (status === 'IN_PROGRESS' && !['SUBMITTED', 'LANDLORD_NOTIFIED', 'DISPATCHED', 'PROVIDER_ASSIGNED', 'IN_PROGRESS'].includes(request.status)) throw new BadRequestException('Work can only be started on a submitted request.');
+      if (status === 'RESOLVED' && request.status !== 'IN_PROGRESS') throw new BadRequestException('Start the work before marking it done.');
+      const updated = await tx.householdMaintenance.update({
+        where: { id: requestId },
+        data: { status: status === 'RESOLVED' ? 'AWAITING_OWNER_CONFIRMATION' : 'IN_PROGRESS', resolvedAt: status === 'RESOLVED' ? new Date() : null },
+        select: { id: true, title: true, description: true, category: true, urgency: true, room: true, status: true, resolvedAt: true, createdAt: true, updatedAt: true },
+      });
+      await tx.auditLog.create({ data: { action: status === 'RESOLVED' ? 'LIVING_SERVICE_WORK_DONE' : 'LIVING_SERVICE_WORK_STARTED', entityType: 'HOUSEHOLD_MAINTENANCE', entityId: requestId, userId, workspaceId: assignment.workspaceId } });
       return updated;
     });
   }

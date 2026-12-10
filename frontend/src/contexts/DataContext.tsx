@@ -57,7 +57,8 @@ import { buildingsService } from '../services/buildingsService';
 import { adminService } from '../services/adminService';
 import { intelligenceService } from '../services/intelligenceService';
 import { RequestSequence } from '../services/requestSequence';
-import { loadScopedResource, resolveWorkspaceSelection } from '../services/workspaceDataLoading';
+import { isTaskMutationWorkspaceCurrent } from '../services/taskReliability';
+import { getWorkspaceResourceKind, loadScopedResource, resolveWorkspaceSelection } from '../services/workspaceDataLoading';
 import { createAndActivateWorkspace } from '../services/workspaceCreationFlow';
 import { canViewInterventions } from '../services/workspaceNavigation';
 import type { WorkspaceResourceState } from '../services/workspaceDataLoading';
@@ -94,7 +95,8 @@ interface DataContextType {
 
   // Living
   expenses: Expense[];
-  addExpense: (expense: Omit<Expense, 'id'>) => Promise<void>;
+  refreshLivingExpenses: () => Promise<void>;
+  addExpense: (expense: Omit<Expense, 'id'> & { creationRequestId?: string }) => Promise<void>;
   updateExpense: (id: string, updates: Partial<Expense>) => Promise<void>;
   deleteExpense: (id: string) => Promise<void>;
 
@@ -105,6 +107,7 @@ interface DataContextType {
   confirmSettlement: (id: string) => Promise<void>;
 
   tasks: ChoreTask[];
+  refreshTasks: () => Promise<void>;
   addTask: (task: Omit<ChoreTask, 'id'>) => Promise<void>;
   updateTask: (id: string, updates: Partial<ChoreTask>) => Promise<void>;
   updateTaskStatus: (
@@ -124,15 +127,18 @@ interface DataContextType {
   deleteShoppingItem: (id: string) => Promise<void>;
 
   bills: BillReminder[];
+  refreshBills: () => Promise<void>;
   addBill: (bill: Omit<BillReminder, 'id'>) => Promise<void>;
   updateBill: (id: string, updates: Partial<BillReminder>) => Promise<void>;
   markBillPaid: (id: string) => Promise<void>;
   deleteBill: (id: string) => Promise<void>;
 
   livingRules: LivingRule[];
+  refreshLivingRules: () => Promise<void>;
   addLivingRule: (
     rule: Omit<LivingRule, 'id' | 'updatedDate' | 'agreedByCount'>
   ) => Promise<void>;
+  updateLivingRule: (ruleId: string, updates: Partial<Pick<LivingRule, 'title' | 'description' | 'category'>>) => Promise<void>;
   agreeToRule: (ruleId: string) => Promise<void>;
   deleteLivingRule?: (ruleId: string) => Promise<void>;
 
@@ -143,10 +149,8 @@ interface DataContextType {
       'id' | 'dateSubmitted' | 'status'
     >
   ) => Promise<void>;
-  updateLivingMaintenanceStatus?: (
-    id: string,
-    status: string
-  ) => Promise<void>;
+  confirmLivingMaintenance?: (id: string) => Promise<void>;
+  assignLivingMaintenanceProvider?: (requestId: string, assignmentId: string) => Promise<void>;
   deleteLivingMaintenance?: (id: string) => Promise<void>;
 
   onboardingItems: RoommateOnboardingItem[];
@@ -209,7 +213,6 @@ interface DataContextType {
     unitId: string,
     data: {
       ownerId: string;
-      ownershipShare: number;
       startDate?: string;
     }
   ) => Promise<void>;
@@ -225,8 +228,8 @@ interface DataContextType {
   buildingExpenses: BuildingExpense[];
   addBuildingExpense: (
     expense: Omit<BuildingExpense, 'id' | 'createdAt'> & {
-      allocationMethod?: 'AREA_PRORATA' | 'EQUAL';
       dueDate?: string;
+      apartmentIds?: string[];
     }
   ) => Promise<void>;
   updateBuildingExpense: (
@@ -255,7 +258,7 @@ interface DataContextType {
     tkt: Omit<
       BuildingMaintenanceTicket,
       'id' | 'ticketNumber' | 'createdAt'
-    > & { category: string; apartmentId?: string }
+    > & { category: string; apartmentId?: string; locationLabel?: string }
   ) => Promise<void>;
   updateTicketStatus: (
     id: string,
@@ -268,26 +271,6 @@ interface DataContextType {
   ) => Promise<void>;
 
   providers: ServiceProvider[];
-  createServiceProvider: (provider: {
-    name: string;
-    contactPerson: string;
-    phone: string;
-    email: string;
-    category?: string;
-    hourlyRate?: number;
-  }) => Promise<void>;
-  updateServiceProvider: (
-    id: string,
-    updates: Partial<{
-      name: string;
-      contactPerson: string;
-      phone: string;
-      email: string;
-      category?: string;
-      hourlyRate?: number;
-    }>
-  ) => Promise<void>;
-  deleteServiceProvider: (id: string) => Promise<void>;
 
   interventions: Intervention[];
   createIntervention: (data: {
@@ -300,13 +283,18 @@ interface DataContextType {
     id: string,
     updates: Partial<Intervention>
   ) => Promise<void>;
+  rateIntervention: (interventionId: string, payload: { rating: number; review?: string }) => Promise<void>;
 
   documents: BuildingDocument[];
+  replaceDocumentFile: (id: string, file: File) => Promise<void>;
   uploadDocument: (
     doc: Omit<BuildingDocument, 'id' | 'uploadDate'> & {
       _file?: File;
     }
   ) => Promise<void>;
+  updateDocument: (id: string, updates: Partial<BuildingDocument>) => Promise<void>;
+  archiveDocument: (id: string) => Promise<BuildingDocument>;
+  restoreDocument: (id: string) => Promise<BuildingDocument>;
   deleteDocument: (id: string) => Promise<void>;
 
   announcements: Announcement[];
@@ -326,13 +314,14 @@ interface DataContextType {
     agendaItemId: string,
     vote: 'FOR' | 'AGAINST' | 'ABSTAIN'
   ) => Promise<void>;
+  refreshMeetings?: () => Promise<void>;
 
   calendarEvents: MasterCalendarEvent[];
   updateCalendarEvent?: (
     id: string,
     updates: any
   ) => Promise<void>;
-  refreshBuildingData: () => Promise<void>;
+  refreshBuildingData: () => Promise<string[]>;
 
   // Intelligence
   proposedActions: ProposedAction[];
@@ -401,6 +390,7 @@ export function DataProvider({
   const workspaceSwitchRequest = useRef(new RequestSequence());
   const workspaceOperationRequest = useRef(new RequestSequence());
   const workspaceResourceRequest = useRef(new RequestSequence());
+  const taskRefreshRequest = useRef(new RequestSequence());
   const workspaceSwitchPending = useRef(false);
   const notificationRequest = useRef(new RequestSequence());
   const adminDataRequest = useRef(new RequestSequence());
@@ -736,12 +726,22 @@ export function DataProvider({
           throw new Error('The notifications response is invalid.');
         }
         const mapped = response.items.map((item) => {
-          const category = typeof item.type === 'string' ? item.type.toUpperCase() : '';
+          const notificationType = typeof item.type === 'string' ? item.type.toUpperCase() : '';
+          const category = /BILL|EXPENSE|DEBT|SETTLEMENT|PAYMENT|CONTRIBUTION/.test(notificationType)
+            ? 'FINANCIAL'
+            : /TASK|CHORE/.test(notificationType)
+              ? 'TASK'
+              : /MAINTENANCE|INTERVENTION|PROVIDER_ASSIGNMENT|SERVICE_REQUEST|FACILITY/.test(notificationType)
+                ? 'MAINTENANCE'
+                : /DISCUSSION|COMMUNITY|ANNOUNCEMENT|ASSEMBLY|VOTE|DOCUMENT|INVITATION|RULE/.test(notificationType)
+                  ? 'COMMUNITY'
+                  : /INTELLIGENCE|AI/.test(notificationType) ? 'INTELLIGENCE' : 'GENERAL';
+          const notificationWorkspace = item.workspace as Record<string, unknown> | null | undefined;
           const timestamp = typeof item.createdAt === 'string' ? new Date(item.createdAt) : null;
           if (
             typeof item.id !== 'string' || typeof item.title !== 'string' ||
             typeof item.message !== 'string' || typeof item.isRead !== 'boolean' ||
-            !timestamp || Number.isNaN(timestamp.getTime()) || !category
+            !timestamp || Number.isNaN(timestamp.getTime()) || !notificationType
           ) {
             throw new Error('The notifications response contains an invalid notification record.');
           }
@@ -750,9 +750,12 @@ export function DataProvider({
             title: item.title,
             message: item.message,
             category,
+            type: notificationType,
+            ...(typeof item.dedupeKey === 'string' ? { dedupeKey: item.dedupeKey } : {}),
             timestamp: timestamp.toISOString(),
             read: item.isRead,
-            ...(typeof item.linkUrl === 'string' ? { linkUrl: item.linkUrl } : {}),
+            ...(typeof item.workspaceId === 'string' ? { workspaceId: item.workspaceId } : {}),
+            ...(notificationWorkspace?.building ? { workspaceType: 'BUILDING' as const } : notificationWorkspace?.household ? { workspaceType: 'LIVING' as const } : {}),
           } satisfies SystemNotification;
         });
         if (isCurrent()) setNotifications(mapped);
@@ -765,8 +768,15 @@ export function DataProvider({
       }
     };
     void loadNotifications();
+    const refreshVisibleNotifications = () => {
+      if (document.visibilityState === 'visible') void loadNotifications();
+    };
+    const refreshTimer = window.setInterval(refreshVisibleNotifications, 60_000);
+    window.addEventListener('focus', refreshVisibleNotifications);
     return () => {
       cancelled = true;
+      window.clearInterval(refreshTimer);
+      window.removeEventListener('focus', refreshVisibleNotifications);
       if (notificationRequest.current.isCurrent(requestId)) notificationRequest.current.invalidate();
     };
   }, [isAuthenticated, authUser?.id]);
@@ -859,6 +869,7 @@ export function DataProvider({
     const workspaceId = activeWorkspaceId;
     const workspaceType = activeWorkspace.type;
     const requestId = workspaceResourceRequest.current.next();
+    taskRefreshRequest.current.invalidate();
     const generation = sessionGeneration.current.current;
     const userId = authUser?.id ?? null;
     const isCurrentScope = () =>
@@ -895,11 +906,12 @@ export function DataProvider({
       });
     };
 
-    const resources: Promise<void>[] = [
+    const resourceKind = getWorkspaceResourceKind(activeWorkspace);
+    const resources: Promise<void>[] = resourceKind === 'NONE' ? [] : [
       loadResource('members', () => workspaceService.getMembers(workspaceId), setMembers),
     ];
 
-    if (workspaceType === 'LIVING') {
+    if (resourceKind === 'LIVING') {
       resources.push(
         loadResource('expenses', () => livingService.getExpenses(workspaceId), setExpenses),
         loadResource('tasks', () => livingService.getTasks(workspaceId), setTasks),
@@ -917,24 +929,39 @@ export function DataProvider({
           title: event.title,
           date: event.startDate ? event.startDate.slice(0, 10) : '',
           time: event.startDate ? event.startDate.slice(11, 16) : '',
+          startDate: event.startDate || null,
+          endDate: event.endDate || null,
           type: 'COMMUNITY' as const,
           location: event.location || '',
           organizer: event.creator?.fullName || '',
           description: event.description || '',
         })), setCalendarEvents),
       );
-    } else {
+    } else if (resourceKind === 'BUILDING') {
+      const workspaceRole = activeWorkspace.role?.toUpperCase() ?? '';
+      const isBuildingManagerOrOwner = ['OWNER', 'WORKSPACE_OWNER', 'MANAGER', 'WORKSPACE_MANAGER'].includes(workspaceRole);
       resources.push(
-        loadResource('units', () => buildingsService.getUnits(workspaceId), setUnits),
         loadResource('contributions', () => buildingsService.getContributions(workspaceId), setContributions),
-        loadResource('maintenanceTickets', () => buildingsService.getTickets(workspaceId), setTickets),
-        loadResource('serviceProviders', () => buildingsService.getProviders(workspaceId), setProviders),
         loadResource('documents', () => buildingsService.getDocuments(workspaceId), setDocuments),
         loadResource('announcements', () => buildingsService.getAnnouncements(workspaceId), setAnnouncements),
-        loadResource('meetings', () => buildingsService.getMeetings(workspaceId), setMeetings),
-        loadResource('buildingExpenses', () => buildingsService.getExpenses(workspaceId), setBuildingExpenses),
+        loadResource('meetings', () => buildingsService.getMeetings(workspaceId, currentUser?.id), setMeetings),
         loadResource('payments', () => buildingsService.getPayments(workspaceId), setPayments),
       );
+      if (isBuildingManagerOrOwner) {
+        resources.push(loadResource('units', () => buildingsService.getUnits(workspaceId), setUnits));
+        resources.push(loadResource('buildingExpenses', () => buildingsService.getExpenses(workspaceId), setBuildingExpenses));
+        resources.push(loadResource('maintenanceTickets', () => buildingsService.getTickets(workspaceId), setTickets));
+        resources.push(loadResource('serviceProviders', () => buildingsService.getProviders(workspaceId), setProviders));
+      } else if (workspaceRole === 'RESIDENT') {
+        setUnits([]);
+        resources.push(loadResource('maintenanceTickets', () => buildingsService.getTickets(workspaceId), setTickets));
+        setProviders([]);
+      } else {
+        setUnits([]);
+        setBuildingExpenses([]);
+        setTickets([]);
+        setProviders([]);
+      }
       if (hasInterventionReadAccess) {
         resources.push(loadResource('interventions', () => buildingsService.getInterventions(workspaceId), setInterventions));
       } else {
@@ -950,7 +977,7 @@ export function DataProvider({
       cancelled = true;
       if (workspaceResourceRequest.current.isCurrent(requestId)) workspaceResourceRequest.current.invalidate();
     };
-  }, [isAuthenticated, activeWorkspaceId, activeWorkspace?.type, authUser?.id, hasInterventionReadAccess, clearWorkspaceData, workspaceService, livingService, buildingsService]);
+  }, [isAuthenticated, activeWorkspaceId, activeWorkspace?.type, activeWorkspace?.role, authUser?.id, hasInterventionReadAccess, clearWorkspaceData, workspaceService, livingService, buildingsService]);
 
   // ==================================================
   // MUTATION ACTIONS
@@ -982,6 +1009,11 @@ export function DataProvider({
     if (updates.avatarUrl !== undefined) {
       payload.avatar = updates.avatarUrl;
     }
+    if (updates.emergencyContact !== undefined) {
+      payload.emergencyContactName = updates.emergencyContact?.name ?? '';
+      payload.emergencyContactRelation = updates.emergencyContact?.relation ?? '';
+      payload.emergencyContactPhone = updates.emergencyContact?.phone ?? '';
+    }
 
     const response = await apiClient.patch<{
       profile?: any;
@@ -1001,6 +1033,7 @@ export function DataProvider({
           email: profile.email || previous.email,
           phone: profile.phone ?? previous.phone,
           avatarUrl: profile.avatar ?? previous.avatarUrl,
+          emergencyContact: profile.emergencyContact ?? previous.emergencyContact,
         };
       });
     }
@@ -1011,6 +1044,10 @@ export function DataProvider({
           updates.notificationPreferences.email,
         pushNotifications:
           updates.notificationPreferences.push,
+        billReminders:
+          updates.notificationPreferences.billsReminders,
+        reminderNotifications:
+          updates.notificationPreferences.reminders,
       });
     }
   };
@@ -1149,6 +1186,9 @@ export function DataProvider({
       address: updates.address,
       city: updates.city,
       numberOfFloors: updates.numberOfFloors,
+      isDiscoverable: updates.isDiscoverable,
+      allowJoinRequests: updates.allowJoinRequests,
+      allowProviderAssignments: updates.allowProviderAssignments,
     });
 
     commitWorkspaceList(workspacesRef.current.map((workspace) =>
@@ -1306,7 +1346,7 @@ export function DataProvider({
   // ==================================================
 
   const addExpense = async (
-    expenseData: Omit<Expense, 'id'>
+    expenseData: Omit<Expense, 'id'> & { creationRequestId?: string }
   ) => {
     if (!activeWorkspaceId || !currentUser) {
       throw new Error('An authenticated workspace is required.');
@@ -1328,10 +1368,17 @@ export function DataProvider({
         })),
         date: expenseData.date,
         description: expenseData.notes,
+        creationRequestId: expenseData.creationRequestId,
       }
     );
 
     setExpenses((previous) => [created, ...previous]);
+  };
+
+  const refreshLivingExpenses = async () => {
+    if (!activeWorkspaceId) return;
+    const refreshed = await livingService.getExpenses(activeWorkspaceId);
+    setExpenses(refreshed);
   };
 
   const deleteExpense = async (id: string) => {
@@ -1398,7 +1445,10 @@ export function DataProvider({
     setExpenses((previous) =>
       previous.map((expense) =>
         expense.id === id
-          ? { ...expense, ...updated }
+          ? {
+              ...expense,
+              ...updated,
+            }
           : expense
       )
     );
@@ -1429,6 +1479,7 @@ export function DataProvider({
       await livingService.getSettlements(activeWorkspaceId);
 
     setSettlements(updatedSettlements);
+    await refreshWorkspaceMembers().catch((): void => undefined);
   };
 
   const confirmSettlement = async (id: string) => {
@@ -1443,34 +1494,72 @@ export function DataProvider({
   // LIVING: TASKS
   // ==================================================
 
+  const refreshTasks = useCallback(async () => {
+    const workspaceId = activeWorkspaceIdRef.current;
+    if (!workspaceId || activeWorkspaceTypeRef.current !== 'LIVING') {
+      throw new Error('No active Living workspace selected.');
+    }
+
+    const workspaceType = activeWorkspaceTypeRef.current;
+    const userId = sessionIdentity.current.userId;
+    const generation = sessionGeneration.current.current;
+    const requestId = taskRefreshRequest.current.next();
+    const isCurrentScope = () =>
+      taskRefreshRequest.current.isCurrent(requestId) &&
+      sessionGeneration.current.isCurrent(generation) &&
+      sessionIdentity.current.authenticated &&
+      sessionIdentity.current.userId === userId &&
+      activeWorkspaceIdRef.current === workspaceId &&
+      activeWorkspaceTypeRef.current === workspaceType;
+
+    await loadScopedResource({
+      name: 'tasks',
+      workspaceId,
+      workspaceType,
+      load: () => livingService.getTasks(workspaceId),
+      isCurrent: isCurrentScope,
+      onData: setTasks,
+      onState: (state) => setWorkspaceResourceStates((previous) => ({ ...previous, tasks: state })),
+      onError: (error) => {
+        const message = 'tasks could not be loaded.';
+        setWorkspaceDataErrors((previous) => previous.includes(message) ? previous : [...previous, message]);
+        console.error('[DataContext] Failed to load tasks:', error);
+      },
+    });
+  }, []);
+
   const addTask = async (
     taskData: Omit<ChoreTask, 'id'>
   ) => {
-    if (!activeWorkspaceId) {
+    const workspaceId = activeWorkspaceIdRef.current;
+    if (!workspaceId) {
       throw new Error('No active workspace selected.');
     }
 
     const created = await livingService.createTask(
-      activeWorkspaceId,
+      workspaceId,
       {
         title: taskData.title,
         priority: taskData.priority,
         description: taskData.description,
         dueDate: taskData.dueDate,
-        assigneeIds: taskData.assignedToId
-          ? [taskData.assignedToId]
-          : undefined,
+        assignedUserIds: taskData.assignedUserIds ?? (
+          taskData.assignedToId ? [taskData.assignedToId] : undefined
+        ),
       }
     );
 
-    setTasks((previous) => [...previous, created]);
+    if (isTaskMutationWorkspaceCurrent(workspaceId, activeWorkspaceIdRef.current)) {
+      setTasks((previous) => [...previous, created]);
+    }
   };
 
   const updateTask = async (
     id: string,
     updates: Partial<ChoreTask>
   ) => {
-    if (!activeWorkspaceId) {
+    const workspaceId = activeWorkspaceIdRef.current;
+    if (!workspaceId) {
       throw new Error('No active workspace selected.');
     }
 
@@ -1492,53 +1581,66 @@ export function DataProvider({
       payload.dueDate = updates.dueDate;
     }
 
-    if (updates.assignedToId !== undefined) {
-      payload.assignedUserIds = [updates.assignedToId];
+    if (updates.assignedUserIds !== undefined) {
+      payload.assignedUserIds = updates.assignedUserIds;
+    } else if (updates.assignedToId !== undefined) {
+      payload.assignedUserIds = updates.assignedToId ? [updates.assignedToId] : [];
     }
 
     const updated = await livingService.updateTask(
-      activeWorkspaceId,
+      workspaceId,
       id,
       payload
     );
 
-    setTasks((previous) =>
-      previous.map((task) =>
-        task.id === id ? { ...task, ...updated } : task
-      )
-    );
+    if (isTaskMutationWorkspaceCurrent(workspaceId, activeWorkspaceIdRef.current)) {
+      setTasks((previous) =>
+        previous.map((task) =>
+          task.id === id ? { ...task, ...updated } : task
+        )
+      );
+      if (updates.status === 'COMPLETED') {
+        await refreshWorkspaceMembers().catch((): void => undefined);
+      }
+    }
   };
 
   const updateTaskStatus = async (
     id: string,
     status: ChoreTask['status']
   ) => {
-    if (!activeWorkspaceId) {
+    const workspaceId = activeWorkspaceIdRef.current;
+    if (!workspaceId) {
       throw new Error('No active workspace selected.');
     }
 
-    await livingService.updateTaskStatus(
-      activeWorkspaceId,
+    const updated = await livingService.updateTaskStatus(
+      workspaceId,
       id,
       status
     );
 
-    const updatedTasks =
-      await livingService.getTasks(activeWorkspaceId);
-
-    setTasks(updatedTasks);
+    if (isTaskMutationWorkspaceCurrent(workspaceId, activeWorkspaceIdRef.current)) {
+      setTasks((previous) => previous.map((task) => task.id === id ? { ...task, ...updated } : task));
+      if (status === 'COMPLETED') {
+        await refreshWorkspaceMembers().catch((): void => undefined);
+      }
+    }
   };
 
   const deleteTask = async (id: string) => {
-    if (!activeWorkspaceId) {
+    const workspaceId = activeWorkspaceIdRef.current;
+    if (!workspaceId) {
       throw new Error('No active workspace selected.');
     }
 
-    await livingService.deleteTask(activeWorkspaceId, id);
+    await livingService.deleteTask(workspaceId, id);
 
-    setTasks((previous) =>
-      previous.filter((task) => task.id !== id)
-    );
+    if (isTaskMutationWorkspaceCurrent(workspaceId, activeWorkspaceIdRef.current)) {
+      setTasks((previous) =>
+        previous.filter((task) => task.id !== id)
+      );
+    }
   };
 
   // ==================================================
@@ -1606,6 +1708,9 @@ export function DataProvider({
       await livingService.getShoppingItems(activeWorkspaceId);
 
     setShoppingList(updatedItems);
+    if (!target.purchased) {
+      await refreshWorkspaceMembers().catch((): void => undefined);
+    }
   };
 
   const deleteShoppingItem = async (id: string) => {
@@ -1646,9 +1751,16 @@ export function DataProvider({
       activeWorkspaceId,
       {
         name: billData.title,
+        provider: billData.provider ?? undefined,
+        category: billData.category,
         amount: billData.amount,
+        billingPeriod: billData.billingPeriod ?? undefined,
+        issueDate: billData.issueDate ?? undefined,
         dueDate: billData.dueDate,
-        isRecurring: billData.frequency === 'Monthly',
+        isRecurring: billData.frequency !== 'One-Time',
+        frequency: billData.frequency ?? undefined,
+        reminderDaysBefore: billData.autoRemindDays ?? 3,
+        assignedMemberId: billData.assignedMemberId ?? null,
       }
     );
 
@@ -1673,6 +1785,17 @@ export function DataProvider({
       payload.amount = updates.amount;
     }
 
+    if (updates.provider !== undefined) payload.provider = updates.provider;
+    if (updates.category !== undefined) payload.category = updates.category;
+    if (updates.billingPeriod !== undefined) payload.billingPeriod = updates.billingPeriod;
+    if (updates.issueDate !== undefined) payload.issueDate = updates.issueDate || null;
+    if (updates.frequency !== undefined) {
+      payload.frequency = updates.frequency;
+      payload.isRecurring = updates.frequency !== 'One-Time';
+    }
+    if (updates.autoRemindDays !== undefined) payload.reminderDaysBefore = updates.autoRemindDays;
+    if (updates.assignedMemberId !== undefined) payload.assignedMemberId = updates.assignedMemberId;
+
     if (updates.dueDate !== undefined) {
       payload.dueDate = updates.dueDate;
     }
@@ -1689,9 +1812,22 @@ export function DataProvider({
 
     setBills((previous) =>
       previous.map((bill) =>
-        bill.id === id ? { ...bill, ...updated } : bill
+        bill.id === id ? updated : bill
       )
     );
+  };
+
+  const refreshBills = async () => {
+    if (!activeWorkspaceId) throw new Error('No active workspace selected.');
+    setWorkspaceResourceStates((previous) => ({ ...previous, bills: { status: 'loading', workspaceId: activeWorkspaceId, workspaceType: 'LIVING' } }));
+    try {
+      const fresh = await livingService.getBills(activeWorkspaceId);
+      setBills(fresh);
+      setWorkspaceResourceStates((previous) => ({ ...previous, bills: { status: fresh.length ? 'success' : 'empty', workspaceId: activeWorkspaceId, workspaceType: 'LIVING' } }));
+    } catch (error) {
+      setWorkspaceResourceStates((previous) => ({ ...previous, bills: { status: 'error', workspaceId: activeWorkspaceId, workspaceType: 'LIVING', message: 'Bills could not be loaded.' } }));
+      throw error;
+    }
   };
 
   const markBillPaid = async (id: string) => {
@@ -1699,16 +1835,13 @@ export function DataProvider({
       throw new Error('No active workspace selected.');
     }
 
-    await livingService.updateBillStatus(
-      activeWorkspaceId,
-      id,
-      'PAID'
-    );
-
-    const updatedBills =
-      await livingService.getBills(activeWorkspaceId);
-
-    setBills(updatedBills);
+    const bill = bills.find((item) => item.id === id);
+    if (!bill) throw new Error('Bill not found.');
+    const paidAlready = (bill.payments ?? []).reduce((sum, payment) => sum + payment.amount, 0);
+    const remaining = Math.max(0, bill.amount - paidAlready);
+    if (remaining <= 0) throw new Error('This bill is already fully paid.');
+    const updated = await livingService.recordBillPayment(activeWorkspaceId, id, remaining);
+    setBills((previous) => previous.map((item) => item.id === id ? updated : item));
   };
 
   const deleteBill = async (id: string) => {
@@ -1737,8 +1870,9 @@ export function DataProvider({
       throw new Error('No active workspace selected.');
     }
 
+    const workspaceId = activeWorkspaceId;
     const created = await livingService.createRule(
-      activeWorkspaceId,
+      workspaceId,
       {
         title: ruleData.title,
         description: ruleData.description,
@@ -1746,7 +1880,32 @@ export function DataProvider({
       }
     );
 
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
     setLivingRules((previous) => [created, ...previous]);
+  };
+
+  const refreshLivingRules = async () => {
+    if (!activeWorkspaceId) return;
+    const workspaceId = activeWorkspaceId;
+    setWorkspaceResourceStates((previous) => ({ ...previous, rules: { status: 'loading', workspaceId, workspaceType: 'LIVING' } }));
+    try {
+      const refreshed = await livingService.getRules(workspaceId);
+      if (activeWorkspaceIdRef.current !== workspaceId) return;
+      setLivingRules(refreshed);
+      setWorkspaceResourceStates((previous) => ({ ...previous, rules: { status: refreshed.length ? 'success' : 'empty', workspaceId, workspaceType: 'LIVING' } }));
+    } catch (error) {
+      if (activeWorkspaceIdRef.current !== workspaceId) return;
+      setWorkspaceResourceStates((previous) => ({ ...previous, rules: { status: 'error', workspaceId, workspaceType: 'LIVING', message: 'House rules could not be loaded.' } }));
+      throw error;
+    }
+  };
+
+  const updateLivingRule = async (ruleId: string, updates: Partial<Pick<LivingRule, 'title' | 'description' | 'category'>>) => {
+    if (!activeWorkspaceId) throw new Error('No active workspace selected.');
+    const workspaceId = activeWorkspaceId;
+    const updated = await livingService.updateRule(workspaceId, ruleId, updates);
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
+    setLivingRules((previous) => previous.map((rule) => rule.id === ruleId ? updated : rule));
   };
 
   const agreeToRule = async (ruleId: string) => {
@@ -1754,10 +1913,12 @@ export function DataProvider({
       throw new Error('No active workspace selected.');
     }
 
+    const workspaceId = activeWorkspaceId;
     const updated = await livingService.acknowledgeRule(
-      activeWorkspaceId,
+      workspaceId,
       ruleId
     );
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
 
     setLivingRules((previous) =>
       previous.map((rule) =>
@@ -1771,7 +1932,9 @@ export function DataProvider({
       throw new Error('No active workspace selected.');
     }
 
-    await livingService.deleteRule(activeWorkspaceId, ruleId);
+    const workspaceId = activeWorkspaceId;
+    await livingService.deleteRule(workspaceId, ruleId);
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
 
     setLivingRules((previous) =>
       previous.filter((rule) => rule.id !== ruleId)
@@ -1807,26 +1970,16 @@ export function DataProvider({
     setLivingMaintenance((previous) => [created, ...previous]);
   };
 
-  const updateLivingMaintenanceStatus = async (
-    id: string,
-    status: string
-  ) => {
-    if (!activeWorkspaceId) {
-      throw new Error('No active workspace selected.');
-    }
+  const assignLivingMaintenanceProvider = async (requestId: string, assignmentId: string) => {
+    if (!activeWorkspaceId) throw new Error('No active workspace selected.');
+    const updated = await livingService.assignMaintenanceProvider(activeWorkspaceId, requestId, assignmentId);
+    setLivingMaintenance(previous => previous.map(request => request.id === requestId ? updated : request));
+  };
 
-    const updated =
-      await livingService.updateMaintenanceRequest(
-        activeWorkspaceId,
-        id,
-        { status }
-      );
-
-    setLivingMaintenance((previous) =>
-      previous.map((request) =>
-        request.id === id ? updated : request
-      )
-    );
+  const confirmLivingMaintenance = async (id: string) => {
+    if (!activeWorkspaceId) throw new Error('No active workspace selected.');
+    const updated = await livingService.confirmMaintenanceRequest(activeWorkspaceId, id);
+    setLivingMaintenance(previous => previous.map(request => request.id === id ? updated : request));
   };
 
   const deleteLivingMaintenance = async (id: string) => {
@@ -2077,15 +2230,14 @@ export function DataProvider({
     facilityId: string,
     reservationId: string
   ): Promise<void> => {
-    await livingService.deleteReservation(
+    const cancelled = await livingService.updateReservation(
       activeWorkspaceId,
       facilityId,
-      reservationId
+      reservationId,
+      { status: 'CANCELLED' },
     );
 
-    setReservations((prev) =>
-      prev.filter((reservation) => reservation.id !== reservationId)
-    );
+    setReservations((prev) => prev.map((reservation) => reservation.id === reservationId ? cancelled : reservation));
   };
 
   // ======================================================
@@ -2099,10 +2251,13 @@ export function DataProvider({
     description?: string;
     location?: string;
   }): Promise<void> => {
+    const workspaceId = activeWorkspaceId;
     const created = await livingService.createCalendarEvent(
-      activeWorkspaceId,
+      workspaceId,
       data
     );
+
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
 
     if (!created.startDate) {
       throw new Error('The created calendar event has no start date.');
@@ -2114,6 +2269,8 @@ export function DataProvider({
         title: created.title,
         date: created.startDate.slice(0, 10),
         time: created.startDate.slice(11, 16),
+        startDate: created.startDate,
+        endDate: created.endDate || null,
         type: 'COMMUNITY',
         location: created.location ?? '',
         organizer: created.creator?.fullName ?? '',
@@ -2125,7 +2282,9 @@ export function DataProvider({
   };
 
   const deleteCalendarEvent = async (id: string): Promise<void> => {
-    await livingService.deleteCalendarEvent(activeWorkspaceId, id);
+    const workspaceId = activeWorkspaceId;
+    await livingService.deleteCalendarEvent(workspaceId, id);
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
 
     setCalendarEvents((prev) =>
       prev.filter((event) => event.id !== id)
@@ -2136,15 +2295,26 @@ export function DataProvider({
     id: string,
     updates: any
   ): Promise<void> => {
-    await livingService.updateCalendarEvent(
-      activeWorkspaceId,
+    const workspaceId = activeWorkspaceId;
+    const updated = await livingService.updateCalendarEvent(
+      workspaceId,
       id,
       updates
     );
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
 
     setCalendarEvents((prev) =>
       prev.map((event) =>
-        event.id === id ? { ...event, ...updates } : event
+        event.id === id ? {
+          ...event,
+          title: updated.title ?? event.title,
+          date: updated.startDate ? updated.startDate.slice(0, 10) : event.date,
+          time: updated.startDate ? updated.startDate.slice(11, 16) : event.time,
+          startDate: updated.startDate || event.startDate,
+          endDate: updated.endDate || event.endDate,
+          location: updated.location ?? event.location,
+          description: updated.description ?? '',
+        } : event
       )
     );
   };
@@ -2158,6 +2328,8 @@ export function DataProvider({
       unitNumber: unitData.unitNumber,
       floor: unitData.floor,
       squareMeters: Number(unitData.areaSqFt),
+      ...(unitData.description ? { description: unitData.description } : {}),
+      ...(unitData.monthlyRent != null ? { monthlyRent: unitData.monthlyRent } : {}),
     });
 
     setUnits((prev) => [...prev, created]);
@@ -2174,6 +2346,8 @@ export function DataProvider({
         number: updates.unitNumber,
         floor: updates.floor,
         area: updates.areaSqFt,
+        ...(updates.monthlyRent !== undefined ? { monthlyRent: updates.monthlyRent } : {}),
+        ...(updates.description !== undefined ? { description: updates.description ?? '' } : {}),
       }
     );
 
@@ -2192,13 +2366,11 @@ export function DataProvider({
     unitId: string,
     data: {
       ownerId: string;
-      ownershipShare: number;
       startDate?: string;
     }
   ): Promise<void> => {
     await buildingsService.assignOwnership(activeWorkspaceId, unitId, {
       userId: data.ownerId,
-      ownershipPercentage: data.ownershipShare,
       startDate: data.startDate,
     });
 
@@ -2236,8 +2408,8 @@ export function DataProvider({
 
   const addBuildingExpense = async (
     expense: Omit<BuildingExpense, 'id' | 'createdAt'> & {
-      allocationMethod?: 'AREA_PRORATA' | 'EQUAL';
       dueDate?: string;
+      apartmentIds?: string[];
     }
   ): Promise<void> => {
     const created = await buildingsService.createExpense(
@@ -2248,43 +2420,44 @@ export function DataProvider({
         category: expense.category,
         description: expense.description,
         expenseDate: expense.expenseDate,
-        allocationMethod: expense.allocationMethod,
         dueDate: expense.dueDate,
+        apartmentIds: expense.apartmentIds,
       }
     );
 
-    setBuildingExpenses((prev) => [created, ...prev]);
-
-    const updatedContributions =
-      await buildingsService.getContributions(activeWorkspaceId);
-
-    setContributions(updatedContributions);
+    setBuildingExpenses((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
+    const allocated = created.contributions ?? [];
+    const allocatedIds = new Set(allocated.map((item) => item.id));
+    setContributions((previous) => [
+      ...allocated,
+      ...previous.filter((item) => !allocatedIds.has(item.id)),
+    ]);
   };
 
   const updateBuildingExpense = async (
     id: string,
     updates: Partial<BuildingExpense>
   ): Promise<void> => {
-    await buildingsService.updateExpense(
+    const updated = await buildingsService.updateExpense(
       activeWorkspaceId,
       id,
       updates
     );
-
-    setBuildingExpenses(await buildingsService.getExpenses(activeWorkspaceId));
+    setBuildingExpenses((previous) => previous.map((expense) => expense.id === id ? updated : expense));
+    if (updated.contributions) {
+      const updatedIds = new Set(updated.contributions.map((item) => item.id));
+      setContributions((previous) => [
+        ...updated.contributions!,
+        ...previous.filter((item) => !updatedIds.has(item.id)),
+      ]);
+    }
   };
 
   const deleteBuildingExpense = async (id: string): Promise<void> => {
     await buildingsService.deleteExpense(activeWorkspaceId, id);
 
-    setBuildingExpenses((prev) =>
-      prev.filter((expense) => expense.id !== id)
-    );
-
-    const updatedContributions =
-      await buildingsService.getContributions(activeWorkspaceId);
-
-    setContributions(updatedContributions);
+    setBuildingExpenses((previous) => previous.filter((expense) => expense.id !== id));
+    setContributions((previous) => previous.filter((contribution) => contribution.expenseId !== id));
   };
 
   // ======================================================
@@ -2301,25 +2474,59 @@ export function DataProvider({
       notes?: string;
     }
   ): Promise<void> => {
-    const createdPayment = await buildingsService.recordPayment(
+    const result = await buildingsService.recordPayment(
       activeWorkspaceId,
       contributionId,
       {
         amount: paymentData.amount,
         method: paymentData.paymentMethod,
         paymentDate: paymentData.paidDate,
+        proofUrl: paymentData.referenceNumber,
       }
     );
+    const savedContribution = result?.contribution;
+    const savedPayment = result?.payment;
+    if (!savedContribution?.id || !savedPayment?.id) {
+      throw new Error('The payment API response did not include the saved payment and updated balance. Reload the page before retrying.');
+    }
+    const currentContribution = contributions.find((item) => item.id === contributionId);
+    const amountPaid = Number(savedContribution.paidAmount);
+    const remainingBalance = Number(savedContribution.remainingAmount);
+    const updatedContribution: CommonContribution = {
+      ...(currentContribution ?? { id: savedContribution.id, totalDue: Number(savedContribution.amount) }),
+      id: savedContribution.id,
+      apartmentId: savedContribution.apartmentId ?? currentContribution?.apartmentId,
+      expenseId: savedContribution.expenseId ?? currentContribution?.expenseId,
+      totalDue: Number(savedContribution.amount),
+      amountPaid,
+      remainingBalance,
+      dueDate: savedContribution.dueDate ? new Date(savedContribution.dueDate).toISOString().split('T')[0] : currentContribution?.dueDate,
+      status: savedContribution.status === 'PAID' ? 'RECORDED_PAID' : savedContribution.status,
+      recordedDate: savedPayment.paymentDate ? new Date(savedPayment.paymentDate).toISOString().split('T')[0] : undefined,
+    };
+    setContributions((previous) => previous.some((item) => item.id === contributionId)
+      ? previous.map((item) => item.id === contributionId ? updatedContribution : item)
+      : [updatedContribution, ...previous]);
 
-    setPayments((prev) => [createdPayment, ...prev]);
-
-    const [updatedContributions, updatedExpenses] = await Promise.all([
-      buildingsService.getContributions(activeWorkspaceId),
-      buildingsService.getExpenses(activeWorkspaceId),
-    ]);
-
-    setContributions(updatedContributions);
-    setBuildingExpenses(updatedExpenses);
+    const addedPayment: BuildingPayment = {
+      id: savedPayment.id,
+      amount: Number(savedPayment.amount),
+      paymentDate: savedPayment.paymentDate ? new Date(savedPayment.paymentDate).toISOString().split('T')[0] : null,
+      method: savedPayment.method,
+      proofUrl: savedPayment.proofUrl ?? null,
+      contributionId,
+      apartmentNumber: currentContribution?.unitNumber ?? undefined,
+      expenseTitle: currentContribution?.purpose ?? undefined,
+      category: currentContribution?.category ?? null,
+      payerName: currentUser?.name ?? currentUser?.email ?? null,
+    };
+    setPayments((previous) => [addedPayment, ...previous.filter((payment) => payment.id !== addedPayment.id)]);
+    const expenseId = updatedContribution.expenseId;
+    if (expenseId) {
+      setBuildingExpenses((previous) => previous.map((expense) => expense.id === expenseId
+        ? { ...expense, totalCollected: Number(expense.totalCollected ?? 0) + addedPayment.amount }
+        : expense));
+    }
   };
 
   const recordContributionPaid = async (id: string): Promise<void> => {
@@ -2344,6 +2551,7 @@ export function DataProvider({
         priority: ticketData.priority,
         category: ticketData.category,
         apartmentId: ticketData.apartmentId,
+        locationLabel: ticketData.locationLabel,
       }
     );
 
@@ -2354,16 +2562,12 @@ export function DataProvider({
     id: string,
     status: BuildingMaintenanceTicket['status']
   ): Promise<void> => {
-    await buildingsService.updateTicketStatus(
+    const updated = await buildingsService.updateTicketStatus(
       activeWorkspaceId,
       id,
       status
     );
-
-    const updatedTickets =
-      await buildingsService.getTickets(activeWorkspaceId);
-
-    setTickets(updatedTickets);
+    setTickets((previous) => previous.map((ticket) => ticket.id === id ? { ...ticket, ...updated, history: updated.history?.length ? updated.history : ticket.history } : ticket));
   };
 
   const reviewMaintenanceRequest = async (
@@ -2371,85 +2575,16 @@ export function DataProvider({
     decision: 'APPROVED' | 'REJECTED',
     notes?: string
   ): Promise<void> => {
-    await buildingsService.reviewRequest(activeWorkspaceId, id, {
+    const updated = await buildingsService.reviewRequest(activeWorkspaceId, id, {
       status: decision === 'APPROVED' ? 'ACCEPTED' : 'REJECTED',
       rejectionReason: notes,
     });
-
-    const updatedTickets =
-      await buildingsService.getTickets(activeWorkspaceId);
-
-    setTickets(updatedTickets);
+    setTickets((previous) => previous.map((ticket) => ticket.id === id ? { ...ticket, ...updated, history: updated.history?.length ? updated.history : ticket.history } : ticket));
   };
 
   // ======================================================
   // BUILDINGS — SERVICE PROVIDERS
   // ======================================================
-
-  const createServiceProvider = async (providerData: {
-    name: string;
-    contactPerson: string;
-    phone: string;
-    email: string;
-    category?: string;
-    hourlyRate?: number;
-  }): Promise<void> => {
-    await buildingsService.createServiceProvider(
-      activeWorkspaceId,
-      {
-        companyName: providerData.name,
-        contactName: providerData.contactPerson,
-        phone: providerData.phone,
-        email: providerData.email,
-        category: providerData.category,
-      }
-    );
-
-    const updatedProviders =
-      await buildingsService.getProviders(activeWorkspaceId);
-
-    setProviders(updatedProviders);
-  };
-
-  const updateServiceProvider = async (
-    id: string,
-    updates: Partial<{
-      name: string;
-      contactPerson: string;
-      phone: string;
-      email: string;
-      category?: string;
-      hourlyRate?: number;
-    }>
-  ): Promise<void> => {
-    await buildingsService.updateServiceProvider(
-      activeWorkspaceId,
-      id,
-      {
-        companyName: updates.name,
-        contactName: updates.contactPerson,
-        phone: updates.phone,
-        email: updates.email,
-        category: updates.category,
-      }
-    );
-
-    const updatedProviders =
-      await buildingsService.getProviders(activeWorkspaceId);
-
-    setProviders(updatedProviders);
-  };
-
-  const deleteServiceProvider = async (id: string): Promise<void> => {
-    await buildingsService.deleteServiceProvider(
-      activeWorkspaceId,
-      id
-    );
-
-    setProviders((prev) =>
-      prev.filter((provider) => provider.id !== id)
-    );
-  };
 
   // ======================================================
   // BUILDINGS — INTERVENTIONS
@@ -2461,7 +2596,7 @@ export function DataProvider({
     instructions: string;
     plannedDate?: string;
   }): Promise<void> => {
-    await buildingsService.createIntervention(
+    const created = await buildingsService.createIntervention(
       activeWorkspaceId,
       {
         maintenanceRequestId: data.maintenanceRequestId,
@@ -2471,26 +2606,40 @@ export function DataProvider({
       }
     );
 
-    if (hasInterventionReadAccess) {
-      const updatedInterventions = await buildingsService.getInterventions(activeWorkspaceId);
-      setInterventions(updatedInterventions);
-    }
+    setInterventions((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
+    setTickets((previous) => previous.map((ticket) => ticket.id === data.maintenanceRequestId
+      ? { ...ticket, status: 'ACCEPTED', assignedProviderId: data.serviceProviderId, assignedProviderName: providers.find((provider) => provider.id === data.serviceProviderId)?.name ?? null }
+      : ticket));
   };
 
   const updateIntervention = async (
     id: string,
     updates: Partial<Intervention>
   ): Promise<void> => {
-    await buildingsService.updateIntervention(
+    const updated = await buildingsService.updateIntervention(
       activeWorkspaceId,
       id,
       updates
     );
 
-    if (hasInterventionReadAccess) {
-      const updatedInterventions = await buildingsService.getInterventions(activeWorkspaceId);
-      setInterventions(updatedInterventions);
+    setInterventions((previous) => previous.map((item) => item.id === id ? updated : item));
+    if (updated.status === 'COMPLETED') {
+      setTickets((previous) => previous.map((ticket) => ticket.id === updated.maintenanceRequestId
+        ? { ...ticket, status: 'IN_PROGRESS', completionPending: true }
+        : ticket));
     }
+  };
+
+  const rateIntervention = async (interventionId: string, payload: { rating: number; review?: string }): Promise<void> => {
+    await buildingsService.rateIntervention(activeWorkspaceId, interventionId, payload);
+    const [updatedTickets, updatedProviders] = await Promise.all([
+      buildingsService.getTickets(activeWorkspaceId),
+      ['OWNER', 'MANAGER'].includes(activeWorkspace?.role?.toUpperCase() ?? '')
+        ? buildingsService.getProviders(activeWorkspaceId)
+        : Promise.resolve(providers),
+    ]);
+    setTickets(updatedTickets);
+    setProviders(updatedProviders);
   };
 
   // ======================================================
@@ -2505,13 +2654,38 @@ export function DataProvider({
     const created = await buildingsService.uploadDocumentFile(
       activeWorkspaceId,
       {
-        file: docData._file,
+        file: docData._file as File,
         name: docData.name,
         category: docData.category,
+        description: docData.description ?? undefined,
+        documentDate: docData.documentDate ?? undefined,
+        accessLevel: docData.accessLevel ?? 'ALL_RESIDENTS',
       }
     );
 
     setDocuments((prev) => [created, ...prev]);
+  };
+
+  const updateDocument = async (id: string, updates: Partial<BuildingDocument>): Promise<void> => {
+    const updated = await buildingsService.updateDocument(activeWorkspaceId, id, updates);
+    setDocuments((current) => current.map((document) => document.id === id ? updated : document));
+  };
+
+  const replaceDocumentFile = async (id: string, file: File): Promise<void> => {
+    const replacement = await buildingsService.replaceDocumentFile(activeWorkspaceId, id, file);
+    setDocuments((current) => current.map((document) => document.id === id ? replacement : document));
+  };
+
+  const archiveDocument = async (id: string): Promise<BuildingDocument> => {
+    const archived = await buildingsService.archiveDocument(activeWorkspaceId, id);
+    setDocuments((current) => current.filter((document) => document.id !== id));
+    return archived;
+  };
+
+  const restoreDocument = async (id: string): Promise<BuildingDocument> => {
+    const restored = await buildingsService.restoreDocument(activeWorkspaceId, id);
+    setDocuments((current) => [restored, ...current.filter((document) => document.id !== id)]);
+    return restored;
   };
 
   const deleteDocument = async (id: string): Promise<void> => {
@@ -2543,7 +2717,8 @@ export function DataProvider({
       }
     );
 
-    setAnnouncements((prev) => [created, ...prev]);
+    const refreshed = await buildingsService.getAnnouncements(activeWorkspaceId);
+    setAnnouncements(refreshed.length ? refreshed : (prev) => [created, ...prev]);
   };
 
   const updateAnnouncement = async (
@@ -2573,34 +2748,41 @@ export function DataProvider({
     );
   };
 
-  // Requires a backend acknowledgement endpoint.
-  const acknowledgeAnnouncement = (_id: string): never => {
-    throw new Error(
-      'Announcement acknowledgement is not connected to a backend endpoint yet.'
-    );
+  const acknowledgeAnnouncement = async (id: string): Promise<void> => {
+    await buildingsService.acknowledgeAnnouncement(activeWorkspaceId, id);
+    setAnnouncements(await buildingsService.getAnnouncements(activeWorkspaceId));
   };
 
   // ======================================================
   // BUILDINGS — MEETINGS & VOTING
   // ======================================================
 
+  const refreshMeetings = useCallback(async (): Promise<void> => {
+    const workspaceId = activeWorkspaceIdRef.current || activeWorkspaceId;
+    if (!workspaceId) return;
+    const updatedMeetings = await buildingsService.getMeetings(
+      workspaceId,
+      currentUser?.id
+    );
+    setMeetings(updatedMeetings);
+  }, [activeWorkspaceId, currentUser?.id]);
+
   const castVote = async (
     meetingId: string,
     agendaItemId: string,
     vote: 'FOR' | 'AGAINST' | 'ABSTAIN'
   ): Promise<void> => {
+    const workspaceId = activeWorkspaceIdRef.current || activeWorkspaceId;
+    if (!workspaceId) {
+      throw new Error('No active workspace selected.');
+    }
     await buildingsService.castVote(
-      activeWorkspaceId,
+      workspaceId,
       agendaItemId,
       vote
     );
 
-    const updatedMeetings = await buildingsService.getMeetings(
-      activeWorkspaceId,
-      currentUser?.id
-    );
-
-    setMeetings(updatedMeetings);
+    await refreshMeetings();
   };
 
   // ======================================================
@@ -2720,7 +2902,7 @@ export function DataProvider({
   // BUILDINGS — REFRESH DATA
   // ======================================================
 
-  const refreshBuildingData = useCallback(async (): Promise<void> => {
+  const refreshBuildingData = useCallback(async (): Promise<string[]> => {
     if (!activeWorkspaceId) {
       setUnits([]);
       setContributions([]);
@@ -2732,46 +2914,57 @@ export function DataProvider({
       setAnnouncements([]);
       setMeetings([]);
       setInterventions([]);
-      return;
+      return [];
     }
 
-    const [
-      unitsResult,
-      contributionsResult,
-      expensesResult,
-      paymentsResult,
-      ticketsResult,
-      providersResult,
-      documentsResult,
-      announcementsResult,
-      meetingsResult,
-      interventionsResult,
-    ] = await Promise.all([
-      buildingsService.getUnits(activeWorkspaceId),
-      buildingsService.getContributions(activeWorkspaceId),
-      buildingsService.getExpenses(activeWorkspaceId),
-      buildingsService.getPayments(activeWorkspaceId),
-      buildingsService.getTickets(activeWorkspaceId),
-      buildingsService.getProviders(activeWorkspaceId),
-      buildingsService.getDocuments(activeWorkspaceId),
-      buildingsService.getAnnouncements(activeWorkspaceId),
-      buildingsService.getMeetings(activeWorkspaceId, currentUser?.id),
-      canViewInterventions(activeWorkspace, currentUser?.isPlatformAdmin === true)
-        ? buildingsService.getInterventions(activeWorkspaceId)
-        : Promise.resolve([] as Intervention[]),
-    ]);
+    const buildingJobs: Array<{ name: string; load: () => Promise<unknown>; apply: (value: any) => void }> = [
+      { name: 'contributions', load: () => buildingsService.getContributions(activeWorkspaceId), apply: setContributions },
+      { name: 'payments', load: () => buildingsService.getPayments(activeWorkspaceId), apply: setPayments },
+      { name: 'documents', load: () => activeWorkspace?.role?.toUpperCase() === 'PROVIDER'
+        ? Promise.resolve([] as BuildingDocument[])
+        : buildingsService.getDocuments(activeWorkspaceId), apply: setDocuments },
+      { name: 'announcements', load: () => buildingsService.getAnnouncements(activeWorkspaceId), apply: setAnnouncements },
+      { name: 'meetings', load: () => buildingsService.getMeetings(activeWorkspaceId, currentUser?.id), apply: setMeetings },
+      {
+        name: 'interventions',
+        load: () => canViewInterventions(activeWorkspace, currentUser?.isPlatformAdmin === true)
+          ? buildingsService.getInterventions(activeWorkspaceId)
+          : Promise.resolve([] as Intervention[]),
+        apply: setInterventions,
+      },
+    ];
+    const workspaceRole = activeWorkspace?.role?.toUpperCase() ?? '';
+    const isBuildingManagerOrOwner = ['OWNER', 'WORKSPACE_OWNER', 'MANAGER', 'WORKSPACE_MANAGER'].includes(workspaceRole);
+    if (isBuildingManagerOrOwner) {
+      buildingJobs.unshift({ name: 'units', load: () => buildingsService.getUnits(activeWorkspaceId), apply: setUnits });
+      buildingJobs.splice(3, 0, { name: 'buildingExpenses', load: () => buildingsService.getExpenses(activeWorkspaceId), apply: setBuildingExpenses });
+    } else {
+      setUnits([]);
+    }
+    if (isBuildingManagerOrOwner || workspaceRole === 'RESIDENT') {
+      buildingJobs.push({ name: 'maintenanceTickets', load: () => buildingsService.getTickets(activeWorkspaceId), apply: setTickets });
+    }
+    if (isBuildingManagerOrOwner) {
+      buildingJobs.push({ name: 'serviceProviders', load: () => buildingsService.getProviders(activeWorkspaceId), apply: setProviders });
+    }
 
-    // Assign even empty arrays to avoid displaying stale workspace data.
-    setUnits(unitsResult);
-    setContributions(contributionsResult);
-    setBuildingExpenses(expensesResult);
-    setPayments(paymentsResult);
-    setTickets(ticketsResult);
-    setProviders(providersResult);
-    setDocuments(documentsResult);
-    setAnnouncements(announcementsResult);
-    setMeetings(meetingsResult);
-    setInterventions(interventionsResult);
+    const outcomes = await Promise.allSettled(buildingJobs.map((job) => job.load()));
+    const failedResources: string[] = [];
+    outcomes.forEach((outcome, index) => {
+      const job = buildingJobs[index];
+      if (outcome.status === 'fulfilled') {
+        job.apply(outcome.value);
+      } else {
+        failedResources.push(job.name);
+        console.error(`[DataContext] Failed to refresh ${job.name}:`, outcome.reason);
+      }
+    });
+    const buildingResourceNames = new Set(buildingJobs.map((job) => job.name));
+    setWorkspaceDataErrors((previous) => [
+      ...previous.filter((message) => !Array.from(buildingResourceNames).some((name) => message === `${name} could not be loaded.`)),
+      ...failedResources.map((name) => `${name} could not be loaded.`),
+    ]);
+    return failedResources;
   }, [activeWorkspaceId, activeWorkspace, currentUser?.id, currentUser?.isPlatformAdmin]);
 
   // ======================================================
@@ -2806,6 +2999,7 @@ export function DataProvider({
         refreshWorkspaceMembers,
 
         expenses,
+        refreshLivingExpenses,
         addExpense,
         updateExpense,
         deleteExpense,
@@ -2815,6 +3009,7 @@ export function DataProvider({
         confirmSettlement,
 
         tasks,
+        refreshTasks,
         addTask,
         updateTask,
         updateTaskStatus,
@@ -2826,19 +3021,23 @@ export function DataProvider({
         deleteShoppingItem,
 
         bills,
+        refreshBills,
         addBill,
         updateBill,
         markBillPaid,
         deleteBill,
 
         livingRules,
+        refreshLivingRules,
         addLivingRule,
+        updateLivingRule,
         agreeToRule,
         deleteLivingRule,
 
         livingMaintenance,
         submitLivingMaintenance,
-        updateLivingMaintenanceStatus,
+        confirmLivingMaintenance,
+        assignLivingMaintenanceProvider,
         deleteLivingMaintenance,
 
         onboardingItems,
@@ -2889,16 +3088,18 @@ export function DataProvider({
         reviewMaintenanceRequest,
 
         providers,
-        createServiceProvider,
-        updateServiceProvider,
-        deleteServiceProvider,
 
         interventions,
         createIntervention,
         updateIntervention,
+        rateIntervention,
 
         documents,
+        replaceDocumentFile,
         uploadDocument,
+        updateDocument,
+        archiveDocument,
+        restoreDocument,
         deleteDocument,
 
         announcements,
@@ -2909,6 +3110,7 @@ export function DataProvider({
 
         meetings,
         castVote,
+        refreshMeetings,
 
         calendarEvents,
         refreshBuildingData,

@@ -22,6 +22,8 @@ import { DonutChart } from '../../components/charts/DonutChart';
 import { BarChart } from '../../components/charts/BarChart';
 import { useData } from '../../contexts/DataContext';
 import { livingService } from '../../services/livingService';
+import { hasWorkspacePermission } from '../../services/workspaceNavigation';
+import { formatLivingTnd } from './livingBudgetUtils';
 
 interface PersistentBudget {
   id: string;
@@ -31,7 +33,13 @@ interface PersistentBudget {
   startDate?: string;
   endDate?: string;
   householdId?: string;
+  actualSpent?: number;
+  remaining?: number;
+  utilizationPercentage?: number;
+  isOverBudget?: boolean;
 }
+
+const localDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const CATEGORY_COLORS: Record<string, string> = {
   Groceries: '#234B3A',
@@ -44,6 +52,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 export const LivingBudgetsPage: React.FC = () => {
   const { expenses, members, activeWorkspace } = useData();
+  const canManageBudgets = hasWorkspacePermission(activeWorkspace, 'budgets:manage') || hasWorkspacePermission(activeWorkspace, '*');
 
   const [dbBudgets, setDbBudgets] = useState<PersistentBudget[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -63,9 +72,8 @@ export const LivingBudgetsPage: React.FC = () => {
   // Load budgets from PostgreSQL
   const loadBudgets = useCallback(async () => {
     const requestId = ++budgetsRequestId.current;
-    setDbBudgets([]);
     setLoadError(null);
-    if (!activeWorkspace?.id) return;
+    if (!activeWorkspace?.id) { setDbBudgets([]); setIsLoading(false); return; }
     setIsLoading(true);
     try {
       const fetched = await livingService.getBudgets(activeWorkspace.id);
@@ -78,6 +86,10 @@ export const LivingBudgetsPage: React.FC = () => {
             period: b.period,
             startDate: b.startDate,
             endDate: b.endDate,
+            actualSpent: Number(b.actualSpent ?? 0),
+            remaining: Number(b.remaining ?? 0),
+            utilizationPercentage: Number(b.utilizationPercentage ?? 0),
+            isOverBudget: Boolean(b.isOverBudget),
           }))
       );
     } catch (err) {
@@ -92,48 +104,72 @@ export const LivingBudgetsPage: React.FC = () => {
 
   useEffect(() => {
     loadBudgets();
-  }, [loadBudgets]);
+  }, [loadBudgets, expenses]);
 
-  // Actual category spending dynamically calculated from real expenses ledger
+  const now = new Date();
+  const monthStart = localDateKey(new Date(now.getFullYear(), now.getMonth(), 1));
+  const today = localDateKey(now);
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const householdMemberCount = members.filter((member) => member.status === 'ACTIVE' && ['OWNER', 'WORKSPACE_OWNER', 'ROOMMATE'].includes(member.role)).length;
+
+  // Month-to-date category totals from the persisted household expense ledger.
   const categorySpending = useMemo(() => {
     const map: Record<string, number> = {};
-    expenses.forEach((e) => {
-      const cat = e.category || 'Other';
-      map[cat] = (map[cat] || 0) + Number(e.amount);
+    expenses.filter((expense) => {
+      const date = expense.date?.slice(0, 10);
+      return Boolean(date && date >= monthStart && date <= today);
+    }).forEach((expense) => {
+      const cat = (expense.category || 'Other').toUpperCase();
+      map[cat] = (map[cat] || 0) + Number(expense.amount);
     });
     return map;
-  }, [expenses]);
+  }, [expenses, monthStart, today]);
 
   const budgets = useMemo(() => {
     return dbBudgets.map((b) => ({
       id: b.id,
       category: b.name,
       limit: b.amount,
-      spent: Math.round((categorySpending[b.name] || 0) * 100) / 100,
-      color: CATEGORY_COLORS[b.name] || '#476553',
+      period: b.period,
+      startDate: b.startDate,
+      endDate: b.endDate,
+      spent: Math.round(Number(b.actualSpent ?? 0) * 100) / 100,
+      remaining: Number(b.remaining ?? 0),
+      utilization: Number(b.utilizationPercentage ?? 0),
+      over: Boolean(b.isOverBudget),
+      color: CATEGORY_COLORS[b.name] || CATEGORY_COLORS[b.name[0]?.toUpperCase() + b.name.slice(1).toLowerCase()] || '#476553',
     }));
-  }, [dbBudgets, categorySpending]);
+  }, [dbBudgets]);
+
+  const activePeriodBudgets = useMemo(() => budgets.filter((budget) => {
+    const storedBudget = dbBudgets.find((item) => item.id === budget.id);
+    const starts = storedBudget?.startDate?.slice(0, 10);
+    const ends = storedBudget?.endDate?.slice(0, 10);
+    return Boolean(starts && ends && starts <= today && ends >= today);
+  }), [budgets, dbBudgets, today]);
 
   const totalLimit = useMemo(() => {
-    return budgets.reduce((acc, curr) => acc + curr.limit, 0);
-  }, [budgets]);
+    return activePeriodBudgets.reduce((acc, curr) => acc + curr.limit, 0);
+  }, [activePeriodBudgets]);
 
   const totalSpent = useMemo(() => {
-    return Math.round(expenses.reduce((acc, curr) => acc + Number(curr.amount), 0) * 100) / 100;
-  }, [expenses]);
+    return Math.round(Object.values(categorySpending).reduce((acc, amount) => acc + amount, 0) * 100) / 100;
+  }, [categorySpending]);
+
+  const projectedSpend = now.getDate() > 0 ? (totalSpent / now.getDate()) * daysInMonth : 0;
+  const projectionLabel = totalLimit <= 0 ? 'No Active Budget' : projectedSpend > totalLimit ? 'Over Budget Pace' : 'On Track';
 
   const percentUsed = totalLimit > 0 ? Math.round((totalSpent / totalLimit) * 100) : 0;
 
   const donutData = useMemo(() => {
-    return budgets.map((b) => ({
-      label: b.category,
-      value: b.spent,
-      color: b.color,
-    }));
-  }, [budgets]);
+    return Object.entries(categorySpending).map(([category, value]) => {
+      const label = category.charAt(0) + category.slice(1).toLowerCase();
+      return { label, value: Math.round(value * 100) / 100, color: CATEGORY_COLORS[label] || '#476553' };
+    });
+  }, [categorySpending]);
 
   const barData = useMemo(() => {
-    return totalLimit > 0 ? [{ label: 'Current period', value: totalSpent, secondaryValue: totalLimit }] : [];
+    return totalLimit > 0 ? [{ label: 'Month to date', value: totalSpent, secondaryValue: totalLimit }] : [];
   }, [totalSpent, totalLimit]);
 
   // Modal Handlers
@@ -224,13 +260,13 @@ export const LivingBudgetsPage: React.FC = () => {
           >
             Refresh Budgets
           </Button>
-          <Button
+          {canManageBudgets && <Button
             variant="primary"
             icon={<Plus className="w-4 h-4" />}
             onClick={openCreateModal}
           >
             Add Budget Cap
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -245,12 +281,12 @@ export const LivingBudgetsPage: React.FC = () => {
           </p>
           <div className="flex items-baseline gap-2">
             <h3 className="text-2xl font-extrabold text-[#202B25] dark:text-[#F1F4F0]">
-              ${totalLimit.toLocaleString()}
+              {formatLivingTnd(totalLimit)}
             </h3>
-            <span className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Monthly Cap</span>
+            <span className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Active Caps Today</span>
           </div>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] pt-1">
-            Split across {members?.length || 4} roommates (~${(totalLimit / (members?.length || 4)).toFixed(0)}/person)
+            Active household members: {householdMemberCount}
           </p>
         </Card>
 
@@ -260,14 +296,14 @@ export const LivingBudgetsPage: React.FC = () => {
           </p>
           <div className="flex items-baseline gap-2">
             <h3 className="text-2xl font-extrabold text-[#234B3A] dark:text-[#8FAF9A]">
-              ${totalSpent.toFixed(2)}
+              {formatLivingTnd(totalSpent)}
             </h3>
             <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
               {percentUsed}% Used
             </span>
           </div>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] pt-1">
-            ${Math.max(0, totalLimit - totalSpent).toFixed(2)} remaining under target
+            {formatLivingTnd(Math.max(0, totalLimit - totalSpent))} remaining under target
           </p>
         </Card>
 
@@ -277,10 +313,10 @@ export const LivingBudgetsPage: React.FC = () => {
           </p>
           <div className="flex items-baseline gap-2">
             <h3 className="text-2xl font-extrabold text-[#202B25] dark:text-[#F1F4F0]">
-              ${(totalSpent * 1.15).toFixed(2)}
+              {formatLivingTnd(projectedSpend)}
             </h3>
-            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-              On Track
+            <span className={`text-xs font-semibold ${projectionLabel === 'Over Budget Pace' ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {projectionLabel}
             </span>
           </div>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] pt-1">
@@ -296,10 +332,10 @@ export const LivingBudgetsPage: React.FC = () => {
             Category Expense Allocation
           </h2>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-            Actual recorded spending across major household accounts this cycle
+            Actual household expenses recorded from the first of this month through today
           </p>
           <div className="pt-2 flex justify-center">
-            {donutData.some((item) => item.value > 0) ? <DonutChart data={donutData} centerValue={`$${totalSpent.toFixed(0)}`} centerLabel="Total Spent" /> : <p className="py-12 text-sm text-[#78847C] dark:text-[#B1BDB4]">No recorded spending for these budgets.</p>}
+            {donutData.some((item) => item.value > 0) ? <DonutChart data={donutData} currencyPrefix="TND " centerValue={`TND ${totalSpent.toFixed(0)}`} centerLabel="Total Spent" /> : <p className="py-12 text-sm text-[#78847C] dark:text-[#B1BDB4]">No recorded spending for these budgets.</p>}
           </div>
         </Card>
 
@@ -308,7 +344,7 @@ export const LivingBudgetsPage: React.FC = () => {
             Current Period Spending vs Budget Cap
           </h2>
           <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-            Multi-period history is unavailable from the current budget contract.
+            Month-to-date expenses compared with budget caps active today.
           </p>
           <div className="pt-4">
             {barData.length ? <BarChart data={barData} primaryLabel="Actual Spend" secondaryLabel="Agreed Budget Cap" /> : <p className="py-12 text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">No budget cap or spending data available.</p>}
@@ -330,7 +366,8 @@ export const LivingBudgetsPage: React.FC = () => {
         <div className="divide-y divide-[#E3EAE4] dark:divide-[#354A3D]">
           {!isLoading && !loadError && budgets.length === 0 && <p className="p-6 text-center text-sm text-[#78847C] dark:text-[#B1BDB4]">No budgets have been created for this workspace.</p>}
           {budgets.map((b) => {
-            const pct = b.limit > 0 ? Math.min(100, Math.round((b.spent / b.limit) * 100)) : 0;
+            const pct = b.utilization;
+            const barWidth = Math.min(100, pct);
             const isNearCap = pct >= 85;
 
             return (
@@ -344,42 +381,51 @@ export const LivingBudgetsPage: React.FC = () => {
                     <span className="font-bold text-sm text-[#202B25] dark:text-[#F1F4F0]">
                       {b.category}
                     </span>
+                    <span className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
+                      {b.startDate?.slice(0, 10)} – {b.endDate?.slice(0, 10)} · {b.period}
+                    </span>
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
                       <span className="font-mono font-bold text-sm text-[#202B25] dark:text-[#F1F4F0]">
-                        ${b.spent.toFixed(2)}
+                        {formatLivingTnd(b.spent)}
                       </span>
                       <span className="text-[#78847C] dark:text-[#B1BDB4] ml-1">
-                        / ${b.limit} cap ({pct}%)
+                        / {formatLivingTnd(b.limit)} cap ({pct}%)
                       </span>
+                      <p className={`mt-0.5 text-[11px] ${b.over ? 'font-semibold text-red-700 dark:text-red-300' : 'text-[#78847C] dark:text-[#B1BDB4]'}`}>
+                        {b.over ? `Exceeded by ${formatLivingTnd(b.spent - b.limit)}` : `${formatLivingTnd(b.remaining)} remaining`}
+                      </p>
                     </div>
 
                     <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => openEditModal({ id: b.id, name: b.category, amount: b.limit, period: 'MONTHLY' })}
+                      {canManageBudgets && <button
+                        onClick={() => {
+                          const persisted = dbBudgets.find((item) => item.id === b.id);
+                          if (persisted) openEditModal(persisted);
+                        }}
                         className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
                         title="Edit budget cap"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
+                      </button>}
+                      {canManageBudgets && <button
                         onClick={() => handleDeleteBudget(b.id)}
                         className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                         title="Delete budget cap"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
                 </div>
 
-                <div className="w-full h-2 rounded-full bg-[#EAECE8] dark:bg-[#1D2A23] overflow-hidden">
+                <div className="w-full h-2 rounded-full bg-[#EAECE8] dark:bg-[#1D2A23] overflow-hidden" role="progressbar" aria-label={`${b.category} spending cap progress`} aria-valuemin={0} aria-valuemax={b.limit} aria-valuenow={b.spent} aria-valuetext={`${pct}% used; ${b.over ? `exceeded by ${formatLivingTnd(b.spent - b.limit)}` : `${formatLivingTnd(b.remaining)} remaining`}`}>
                   <div
                     className="h-full rounded-full transition-all duration-500"
                     style={{
-                      width: `${pct}%`,
-                      backgroundColor: isNearCap ? '#D9A66F' : b.color,
+                        width: `${barWidth}%`,
+                      backgroundColor: b.over ? '#DC4C4C' : isNearCap ? '#D9A66F' : b.color,
                     }}
                   />
                 </div>
@@ -417,7 +463,7 @@ export const LivingBudgetsPage: React.FC = () => {
           </div>}
 
           <Input
-            label="Monthly Spending Ceiling ($)"
+            label="Spending Ceiling (TND)"
             type="number"
             step="10"
             min="10"

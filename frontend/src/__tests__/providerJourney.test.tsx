@@ -7,10 +7,13 @@ vi.mock('../services/apiClient', () => ({ apiClient: { get: vi.fn(), post: vi.fn
 
 import { apiClient } from '../services/apiClient';
 import { providerRoutes } from '../app/providerRoutes';
-import { ProviderHomePage } from '../pages/shared-core/ProviderHomePage';
+import { mapAssignedWork, ProviderHomePage, statusGroup, workStatusLabel } from '../pages/shared-core/ProviderHomePage';
 import { ProviderSetupPage } from '../pages/shared-core/ProviderSetupPage';
 import { ProviderDiscoveryPage } from '../pages/shared-core/ProviderDiscoveryPage';
-import { providerService, type ProviderAssignment, type ProviderProfile, type ProviderWorkspace } from '../services/providerService';
+import { ProviderWorkHistoryPage } from '../pages/shared-core/ProviderWorkHistoryPage';
+import { ProviderRatingsPage } from '../pages/shared-core/ProviderRatingsPage';
+import { ProviderAssignedWorkPage } from '../pages/shared-core/ProviderAssignedWorkPage';
+import { providerService, type ProviderAssignment, type ProviderIntervention, type ProviderLivingRequest, type ProviderProfile, type ProviderWorkspace } from '../services/providerService';
 import { submitSelectedProviderRequests, toggleProviderWorkspaceSelection } from '../services/providerDiscovery';
 import { validateProviderProfile } from '../services/providerValidation';
 
@@ -31,8 +34,26 @@ describe('provider onboarding and assignment contracts', () => {
 
   it('replaces the setup placeholder with protected provider routes', () => {
     expect(providerRoutes.map((route) => route.path)).toEqual([
-      'provider', 'provider/setup', 'provider/discovery', 'provider/assignments/:assignmentId',
+      'provider', 'provider/assigned-work', 'provider/setup', 'provider/discovery', 'provider/history', 'provider/ratings', 'provider/assignments/:assignmentId',
     ]);
+  });
+
+  it('keeps the dashboard operational and provides independent history and ratings pages', () => {
+    const dashboard = renderToStaticMarkup(<MemoryRouter><ProviderHomePage /></MemoryRouter>);
+    const history = renderToStaticMarkup(<MemoryRouter><ProviderWorkHistoryPage /></MemoryRouter>);
+    const ratings = renderToStaticMarkup(<MemoryRouter><ProviderRatingsPage /></MemoryRouter>);
+    expect(dashboard).toContain('Provider Dashboard');
+    expect(dashboard).not.toContain('Assignment details');
+    expect(dashboard).not.toContain('Mark work done');
+    expect(dashboard).not.toContain('Recent work and request history');
+    expect(dashboard).not.toContain('Ratings and reviews received');
+    expect(dashboard).not.toContain('Review summary');
+    expect(history).toContain('Work History');
+    expect(ratings).toContain('Ratings &amp; Reviews');
+    expect(ratings).toContain('Loading ratings and reviews');
+    const assignedWork = renderToStaticMarkup(<MemoryRouter><ProviderAssignedWorkPage /></MemoryRouter>);
+    expect(assignedWork).toContain('Assigned Work');
+    expect(assignedWork).toContain('Loading assigned work');
   });
 
   it('reads and saves provider profile through the verified DTO endpoints', async () => {
@@ -108,6 +129,40 @@ describe('provider onboarding and assignment contracts', () => {
     expect(apiClient.get).toHaveBeenCalledWith('/providers/assignments/assignment-real/operations');
   });
 
+  it('maps assigned Living requests and Building interventions into provider-only dashboard items', () => {
+    const livingAssignment: ProviderAssignment = { ...assignment, id: 'living-assignment', workspaceId: 'living-real', status: 'APPROVED', workspace: { id: 'living-real', name: 'Maple House', status: 'ACTIVE', type: 'LIVING' } };
+    const livingRequest: ProviderLivingRequest = { id: 'living-request', title: 'Repair sink', description: 'Leaking pipe', category: 'PLUMBING', urgency: 'HIGH', room: 'Kitchen', status: 'IN_PROGRESS', resolvedAt: null, createdAt: '2026-11-27T12:00:00Z' };
+    expect(mapAssignedWork(livingAssignment, [livingRequest], ['LIVING_MAINTENANCE_VIEW_ASSIGNED', 'LIVING_MAINTENANCE_UPDATE_ASSIGNED'])).toMatchObject([{ id: 'living-request', workspaceName: 'Maple House', workspaceType: 'LIVING', location: 'Kitchen', status: 'IN_PROGRESS', priority: 'HIGH', canUpdate: true }]);
+
+    const buildingAssignment: ProviderAssignment = { ...assignment, id: 'building-assignment', status: 'APPROVED' };
+    const intervention: ProviderIntervention = { id: 'intervention-1', instructions: 'Replace valve', plannedDate: '2026-12-01T09:00:00Z', status: 'SCHEDULED', progress: 0, completedAt: null, maintenanceRequest: { id: 'maintenance-1', title: 'Valve replacement', description: 'Replace the common valve', category: 'PLUMBING', priority: 'HIGH', status: 'ASSIGNED' } };
+    expect(mapAssignedWork(buildingAssignment, [intervention], ['INTERVENTION_VIEW_ASSIGNED', 'INTERVENTION_UPDATE_ASSIGNED'])).toMatchObject([{ id: 'intervention-1', workspaceName: 'Oak Court', workspaceType: 'BUILDING', title: 'Valve replacement', plannedDate: intervention.plannedDate, canUpdate: true }]);
+    expect(mapAssignedWork(livingAssignment, [livingRequest], ['LIVING_MAINTENANCE_VIEW_ASSIGNED'])[0].canUpdate).toBe(false);
+  });
+
+  it('groups provider work counts only into pending, in-progress, or completed statuses', () => {
+    expect(statusGroup('SUBMITTED')).toBe('pending');
+    expect(statusGroup('LANDLORD_NOTIFIED')).toBe('pending');
+    expect(statusGroup('PROVIDER_ASSIGNED')).toBe('pending');
+    expect(statusGroup('SCHEDULED')).toBe('pending');
+    expect(statusGroup('IN_PROGRESS')).toBe('inProgress');
+    expect(statusGroup('RESOLVED')).toBe('completed');
+    expect(statusGroup('COMPLETED')).toBe('completed');
+    expect(statusGroup('CANCELLED')).toBeNull();
+  });
+
+  it('distinguishes provider completion awaiting management confirmation from confirmed completion', () => {
+    const assignedWork: ProviderAssignment = { ...assignment, status: 'APPROVED' };
+    const completedIntervention = (requestStatus: string): ProviderIntervention => ({
+      id: 'work-1', instructions: null, plannedDate: null, status: 'COMPLETED', progress: 100, completedAt: '2026-12-01',
+      maintenanceRequest: { id: 'request-1', title: 'Repair', description: '', category: 'GENERAL', priority: 'MEDIUM', status: requestStatus },
+    });
+    const awaiting = mapAssignedWork(assignedWork, [completedIntervention('IN_PROGRESS')])[0];
+    const confirmed = mapAssignedWork(assignedWork, [completedIntervention('COMPLETED')])[0];
+    expect(workStatusLabel(awaiting)).toBe('Completed · awaiting management confirmation');
+    expect(workStatusLabel(confirmed)).toBe('Confirmed completed');
+  });
+
   it('uses backend-owned review and rejection reason contracts', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ assignments: [assignment] });
     vi.mocked(apiClient.post)
@@ -130,8 +185,16 @@ describe('provider onboarding and assignment contracts', () => {
     expect(apiClient.patch).toHaveBeenCalledWith('/providers/assignments/assignment-real/operations/intervention-real', { status: 'COMPLETED', progress: 100 });
   });
 
-  it('renders provider landing, profile, and discovery with semantic headings and no fake records', () => {
-    expect(renderToStaticMarkup(<MemoryRouter><ProviderHomePage /></MemoryRouter>)).toContain('Your provider journey');
+  it('renders the provider dashboard without household finances or mock work records', () => {
+    const html = renderToStaticMarkup(<MemoryRouter><ProviderHomePage /></MemoryRouter>);
+    expect(html).toContain('Provider Dashboard');
+    expect(html).toContain('Loading operational overview');
+    expect(html).not.toContain('Household Expenses');
+    expect(html).not.toContain('Your Household Balance');
+    expect(html).not.toContain('fake request');
+  });
+
+  it('retains the provider profile and discovery pages', () => {
     expect(renderToStaticMarkup(<MemoryRouter><ProviderSetupPage /></MemoryRouter>)).toContain('Set up your provider profile');
     const discovery = renderToStaticMarkup(<MemoryRouter><ProviderDiscoveryPage /></MemoryRouter>);
     expect(discovery).toContain('Find eligible workspaces');

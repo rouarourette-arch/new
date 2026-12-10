@@ -6,6 +6,8 @@ import {
   Param,
   Patch,
   Post,
+  Req,
+  ForbiddenException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -16,9 +18,10 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { ApartmentsService } from './apartments.service.js';
+import { ApartmentsManagementGuard } from './apartments-management.guard.js';
 import { CreateApartmentDto, UpdateApartmentDto } from './dto/create-apartment.dto.js';
 import { AssignOwnershipDto, UpdateOwnershipDto } from './dto/assign-ownership.dto.js';
-import { AssignResidencyDto } from './dto/assign-residency.dto.js';
+import { AssignResidencyDto, UpdateResidencyDto } from './dto/assign-residency.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
 import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
@@ -28,7 +31,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 @ApiTags('Buildings - Apartments')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, ApartmentsManagementGuard)
 @Controller('buildings/:workspaceId/apartments')
 export class ApartmentsController {
   constructor(private readonly apartmentsService: ApartmentsService) { }
@@ -42,7 +45,9 @@ export class ApartmentsController {
     @Param('workspaceId') workspaceId: string,
     @CurrentUser('id') userId: string,
     @Body() dto: CreateApartmentDto,
+    @Req() request: { workspaceRole?: string },
   ) {
+    this.assertRentWriteRole(request, dto);
     const apartment = await this.apartmentsService.create(workspaceId, userId, dto);
     return { apartment };
   }
@@ -52,8 +57,8 @@ export class ApartmentsController {
   @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'List all apartments in building with owners and residents' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async findAll(@Param('workspaceId') workspaceId: string) {
-    const apartments = await this.apartmentsService.findAll(workspaceId);
+  async findAll(@Param('workspaceId') workspaceId: string, @CurrentUser('id') userId: string, @Req() request: { workspaceRole?: string }) {
+    const apartments = await this.apartmentsService.findAll(workspaceId, userId, request.workspaceRole ?? '');
     return { apartments };
   }
 
@@ -66,8 +71,10 @@ export class ApartmentsController {
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: { workspaceRole?: string },
   ) {
-    const apartment = await this.apartmentsService.findOne(workspaceId, id);
+    const apartment = await this.apartmentsService.findOne(workspaceId, id, userId, request.workspaceRole ?? '');
     return { apartment };
   }
 
@@ -82,9 +89,17 @@ export class ApartmentsController {
     @Param('id') id: string,
     @CurrentUser('id') userId: string,
     @Body() dto: UpdateApartmentDto,
+    @Req() request: { workspaceRole?: string },
   ) {
+    this.assertRentWriteRole(request, dto);
     const apartment = await this.apartmentsService.update(workspaceId, id, userId, dto);
     return { apartment };
+  }
+
+  private assertRentWriteRole(request: { workspaceRole?: string }, dto: { monthlyRent?: number | null }) {
+    if (dto.monthlyRent !== undefined && !['OWNER', 'MANAGER', 'WORKSPACE_OWNER', 'WORKSPACE_MANAGER'].includes(request.workspaceRole?.toUpperCase() ?? '')) {
+      throw new ForbiddenException('Only building owners and managers can set or update monthly rent');
+    }
   }
 
   @Delete(':id')
@@ -161,6 +176,30 @@ export class ApartmentsController {
     const residency = await this.apartmentsService.assignResidency(
       workspaceId,
       id,
+      userId,
+      dto,
+    );
+    return { residency };
+  }
+
+  @Patch(':id/residencies/:residencyId')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('workspace:edit')
+  @ApiOperation({ summary: 'Update or end an apartment residency record' })
+  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
+  @ApiParam({ name: 'id', description: 'Apartment ID' })
+  @ApiParam({ name: 'residencyId', description: 'Residency ID' })
+  async updateResidency(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Param('residencyId') residencyId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateResidencyDto,
+  ) {
+    const residency = await this.apartmentsService.updateResidency(
+      workspaceId,
+      id,
+      residencyId,
       userId,
       dto,
     );

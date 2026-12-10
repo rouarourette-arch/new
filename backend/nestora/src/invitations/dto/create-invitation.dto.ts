@@ -1,12 +1,6 @@
 
 import { Transform } from 'class-transformer';
-import {
-  IsEmail,
-  IsNotEmpty,
-  IsOptional,
-  IsUUID,
-  MaxLength,
-} from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsUUID, MaxLength } from 'class-validator';
 import {
   ApiProperty,
   ApiPropertyOptional,

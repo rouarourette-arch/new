@@ -41,3 +41,21 @@ export class AssignResidencyDto {
   endDate?: string;
 }
 
+export class UpdateResidencyDto {
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Whether this is the primary resident contact for the apartment',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
+
+  @ApiPropertyOptional({
+    example: '2027-01-01T00:00:00.000Z',
+    description: 'Date residency ended (pass null or ISO date)',
+  })
+  @IsOptional()
+  @IsISO8601()
+  endDate?: string | null;
+}
+

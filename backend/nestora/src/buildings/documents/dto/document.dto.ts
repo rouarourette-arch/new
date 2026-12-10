@@ -1,37 +1,32 @@
-import {
-  IsNotEmpty,
-  IsOptional,
-  IsString,
-} from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { IsDateString, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
-export class CreateBuildingDocumentDto {
-  @ApiProperty({ description: 'Document name / title', example: 'Internal Building Regulations 2026' })
-  @IsString()
-  @IsNotEmpty()
-  name: string;
+export const BUILDING_DOCUMENT_CATEGORIES = [
+  'LEGAL', 'BUILDING_RULES', 'ASSEMBLY_MINUTES', 'CONTRACT',
+  'MAINTENANCE', 'FINANCIAL_AUDIT', 'INSURANCE', 'GENERAL',
+] as const;
+export const BUILDING_DOCUMENT_ACCESS_LEVELS = ['ALL_RESIDENTS', 'OWNERS_ONLY', 'BOARD_ONLY'] as const;
 
-  @ApiProperty({ description: 'File URL / storage link', example: 'https://storage.nestora.app/docs/regulations.pdf' })
-  @IsString()
-  @IsNotEmpty()
-  fileUrl: string;
+export class UploadBuildingDocumentDto {
+  @ApiProperty({ example: 'Building Regulations' })
+  @IsString() @IsNotEmpty() @MaxLength(160)
+  name!: string;
 
-  @ApiProperty({
-    description: 'Document category (e.g., REGULATION, CONTRACT, ASSEMBLY_MINUTES, INSURANCE, INVOICE)',
-    example: 'REGULATION',
-  })
-  @IsString()
-  @IsNotEmpty()
-  category: string;
+  @ApiProperty({ enum: BUILDING_DOCUMENT_CATEGORIES })
+  @IsString() @IsIn(BUILDING_DOCUMENT_CATEGORIES)
+  category!: typeof BUILDING_DOCUMENT_CATEGORIES[number];
 
-  @ApiPropertyOptional({ description: 'Access level for document visibility', example: 'ALL_RESIDENTS' })
-  @IsOptional()
-  @IsString()
-  accessLevel?: string;
-
-  @ApiPropertyOptional({ description: 'Short description of the document content' })
-  @IsOptional()
-  @IsString()
+  @ApiPropertyOptional()
+  @IsOptional() @IsString() @MaxLength(4000)
   description?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-03' })
+  @IsOptional() @IsDateString()
+  documentDate?: string;
+
+  @ApiProperty({ enum: BUILDING_DOCUMENT_ACCESS_LEVELS })
+  @IsIn(BUILDING_DOCUMENT_ACCESS_LEVELS)
+  accessLevel!: typeof BUILDING_DOCUMENT_ACCESS_LEVELS[number];
 }
 
+export class UpdateBuildingDocumentDto extends PartialType(UploadBuildingDocumentDto) {}

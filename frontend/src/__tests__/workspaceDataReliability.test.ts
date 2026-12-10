@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Workspace } from '../types';
 import { RequestSequence } from '../services/requestSequence';
-import { loadScopedResource, resolveWorkspaceSelection, type WorkspaceResourceState } from '../services/workspaceDataLoading';
+import { getWorkspaceResourceKind, loadScopedResource, resolveWorkspaceSelection, type WorkspaceResourceState } from '../services/workspaceDataLoading';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -15,6 +15,13 @@ const workspace = (id: string, type: 'LIVING' | 'BUILDING'): Workspace => ({
 });
 
 describe('workspace data request reliability', () => {
+  it('does not load workspace collections for either Building or Living Providers', () => {
+    expect(getWorkspaceResourceKind({ type: 'BUILDING', role: 'PROVIDER' })).toBe('NONE');
+    expect(getWorkspaceResourceKind({ type: 'LIVING', role: 'PROVIDER' })).toBe('NONE');
+    expect(getWorkspaceResourceKind({ type: 'LIVING', role: 'ROOMMATE' })).toBe('LIVING');
+    expect(getWorkspaceResourceKind({ type: 'BUILDING', role: 'RESIDENT' })).toBe('BUILDING');
+  });
+
   it('1. ignores an earlier workspace refresh that resolves last', async () => {
     const sequence = new RequestSequence();
     const older = deferred<string[]>();

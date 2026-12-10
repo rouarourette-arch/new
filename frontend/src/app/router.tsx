@@ -127,6 +127,7 @@ export const router = createBrowserRouter([
       { path: 'living/expenses', element: <LivingExpensesPage /> },
       { path: 'living/debts', element: <LivingDebtsPage /> },
       { path: 'living/tasks', element: <LivingTasksPage /> },
+      { path: 'living/chores', element: <Navigate to="/app/living/tasks?tab=chores" replace /> },
       { path: 'living/shopping', element: <LivingShoppingPage /> },
       { path: 'living/bills', element: <LivingBillsPage /> },
       { path: 'living/budgets', element: <LivingBudgetsPage /> },

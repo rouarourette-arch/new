@@ -14,6 +14,7 @@ describe('OnboardingService', () => {
         update: vi.fn(),
         delete: vi.fn(),
       },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
     };
     service = new OnboardingService(mockPrisma);
   });
@@ -30,7 +31,7 @@ describe('OnboardingService', () => {
       roommateName: 'Bob',
       email: 'bob@example.com',
       roomOrUnit: 'Room 2B',
-    });
+    }, 'owner-1');
 
     expect(mockPrisma.onboardingItem.create).toHaveBeenCalled();
     expect(res.roommateName).toBe('Bob');

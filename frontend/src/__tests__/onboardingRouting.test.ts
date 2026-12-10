@@ -37,6 +37,11 @@ describe('C7 onboarding and access routing', () => {
     expect(member.role).toBe('WORKSPACE_MANAGER');
   });
 
+  it('routes a sole Provider membership to the Provider interface for both workspace types', () => {
+    expect(resolveAuthenticatedLanding([{ ...workspace('LIVING'), role: 'PROVIDER' }], false)).toBe('/app/provider');
+    expect(resolveAuthenticatedLanding([{ ...workspace('BUILDING'), role: 'PROVIDER' }], false)).toBe('/app/provider');
+  });
+
   it('selects workspace selection for multiple active memberships', () => {
     expect(resolveAuthenticatedLanding([workspace('LIVING'), workspace('BUILDING', 'w2')], false)).toBe('/app/workspaces');
   });

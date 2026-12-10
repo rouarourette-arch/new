@@ -534,6 +534,9 @@ export class AuthService {
     email: string;
     phone: string | null;
     avatar: string | null;
+    emergencyContactName: string | null;
+    emergencyContactRelation: string | null;
+    emergencyContactPhone: string | null;
     createdAt: Date;
     isActive: boolean;
     onboardingJourney?: string | null;
@@ -546,6 +549,11 @@ export class AuthService {
       email: user.email,
       phone: user.phone,
       avatar: user.avatar,
+      emergencyContact: {
+        name: user.emergencyContactName,
+        relation: user.emergencyContactRelation,
+        phone: user.emergencyContactPhone,
+      },
       createdAt: user.createdAt,
       isActive: user.isActive,
       onboardingJourney: user.onboardingJourney ?? null,

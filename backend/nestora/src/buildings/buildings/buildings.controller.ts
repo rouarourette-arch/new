@@ -31,6 +31,8 @@ export class BuildingsController {
   constructor(private readonly buildingsService: BuildingsService) {}
 
   @Get()
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'Get building operational overview, apartment counts, and stats' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   @ApiOkResponse({ description: 'Building details retrieved successfully' })

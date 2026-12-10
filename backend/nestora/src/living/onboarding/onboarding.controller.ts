@@ -21,12 +21,15 @@ import { OnboardingService } from './onboarding.service.js';
 import { CreateOnboardingItemDto, UpdateOnboardingItemDto } from './dto/onboarding.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
+import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 
 @ApiTags('Living - Onboarding Checklist')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, PermissionsGuard)
+@RequirePermissions('workspace:view')
 @Controller('households/:workspaceId/onboarding')
 export class OnboardingController {
   constructor(private readonly onboardingService: OnboardingService) {}
@@ -37,9 +40,10 @@ export class OnboardingController {
   @ApiCreatedResponse({ description: 'Item created' })
   async create(
     @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
     @Body() dto: CreateOnboardingItemDto,
   ) {
-    const item = await this.onboardingService.create(workspaceId, dto);
+    const item = await this.onboardingService.create(workspaceId, dto, userId);
     return { item };
   }
 
@@ -89,7 +93,8 @@ export class OnboardingController {
   async delete(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.onboardingService.delete(workspaceId, id);
+    return this.onboardingService.delete(workspaceId, id, userId);
   }
 }

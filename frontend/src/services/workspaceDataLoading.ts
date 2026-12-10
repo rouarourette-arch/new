@@ -12,6 +12,10 @@ export interface WorkspaceSelectionResolution {
   invalidPreferredId: boolean;
 }
 
+export function getWorkspaceResourceKind(workspace: Pick<Workspace, 'type' | 'role'>): WorkspaceType | 'NONE' {
+  return workspace.role === 'PROVIDER' ? 'NONE' : workspace.type;
+}
+
 export function resolveWorkspaceSelection(
   workspaces: Workspace[],
   persistedId: string | null | undefined,

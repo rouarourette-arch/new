@@ -6,7 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { X } from 'lucide-react';
 import { hasWorkspaceTypeAccess } from '../app/onboardingRouting';
-import { canAccessWorkspacePath, getWorkspaceTypeForPath } from '../services/workspaceNavigation';
+import { canAccessWorkspacePath, getWorkspaceTypeForPath, isOwnerOnlySharedCorePath } from '../services/workspaceNavigation';
 import { useProviderNavigationAccess } from '../hooks/useProviderNavigationAccess';
 
 export const AppLayout: React.FC = () => {
@@ -36,9 +36,12 @@ export const AppLayout: React.FC = () => {
   const isWorkspaceRoute = !isDiscoveryRoute && /\/app\/(living|buildings)(\/|$)/.test(location.pathname);
   const isProviderRoute = location.pathname.startsWith('/app/provider');
   const needsMembershipPermission = !isDiscoveryRoute && (Boolean(getWorkspaceTypeForPath(location.pathname)) || ['/app/workspace/members', '/app/audit-logs', '/app/intelligence', '/app/intelligence/actions'].includes(location.pathname));
+  const ownerOnlySharedCorePath = isOwnerOnlySharedCorePath(location.pathname);
+  const isWorkspaceOwner = currentUser?.isPlatformAdmin === true || ['OWNER', 'WORKSPACE_OWNER'].includes(activeWorkspace?.role?.toUpperCase() ?? '');
   if (isAdminRoute && !currentUser?.isPlatformAdmin) {
     return <Navigate to="/app" replace />;
   }
+  if (ownerOnlySharedCorePath && activeWorkspace && !isWorkspaceOwner) return <Navigate to="/app/notifications" replace />;
   if (isWorkspaceRoute && !activeWorkspace) {
     return <Navigate to="/app" replace />;
   }

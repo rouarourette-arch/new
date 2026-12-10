@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -21,6 +22,7 @@ import {
   CreateMeetingDto,
   CreateVoteDto,
   UpdateMeetingDto,
+  UpdateVoteDto,
 } from './dto/meeting.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
@@ -59,8 +61,12 @@ export class MeetingsController {
   @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'List all meetings in building' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async findAllMeetings(@Param('workspaceId') workspaceId: string) {
-    const meetings = await this.meetingsService.findAllMeetings(workspaceId);
+  async findAllMeetings(
+    @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: { workspaceRole?: string },
+  ) {
+    const meetings = await this.meetingsService.findAllMeetings(workspaceId, request.workspaceRole || '', userId);
     return { meetings };
   }
 
@@ -73,8 +79,10 @@ export class MeetingsController {
   async findOneMeeting(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: { workspaceRole?: string },
   ) {
-    const meeting = await this.meetingsService.findOneMeeting(workspaceId, id);
+    const meeting = await this.meetingsService.findOneMeeting(workspaceId, id, request.workspaceRole || '', userId);
     return { meeting };
   }
 
@@ -146,14 +154,30 @@ export class MeetingsController {
     @Param('voteId') voteId: string,
     @CurrentUser('id') userId: string,
     @Body() dto: CastVoteDto,
+    @Req() request: { workspaceRole?: string },
   ) {
     const result = await this.meetingsService.castVote(
       workspaceId,
       voteId,
       userId,
       dto,
+      request.workspaceRole || '',
     );
     return result;
+  }
+
+  @Patch('votes/:voteId')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('meetings:organize')
+  @ApiOperation({ summary: 'Update vote schedule or finalize its results' })
+  async updateVote(
+    @Param('workspaceId') workspaceId: string,
+    @Param('voteId') voteId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateVoteDto,
+  ) {
+    const vote = await this.meetingsService.updateVote(workspaceId, voteId, userId, dto);
+    return { vote };
   }
 
   @Get('votes/:voteId/results')
@@ -165,9 +189,28 @@ export class MeetingsController {
   async getVoteResults(
     @Param('workspaceId') workspaceId: string,
     @Param('voteId') voteId: string,
+    @Req() request: { workspaceRole?: string },
   ) {
-    const results = await this.meetingsService.getVoteResults(workspaceId, voteId);
+    const results = await this.meetingsService.getVoteResults(workspaceId, voteId, request.workspaceRole || '');
     return results;
+  }
+
+  @Get('votes/:voteId/participation')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('meetings:organize')
+  @ApiOperation({ summary: 'Get detailed resident vote participation and audit breakdown for owners/managers' })
+  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
+  @ApiParam({ name: 'voteId', description: 'Vote ID' })
+  async getVoteParticipation(
+    @Param('workspaceId') workspaceId: string,
+    @Param('voteId') voteId: string,
+    @Req() request: { workspaceRole?: string },
+  ) {
+    return this.meetingsService.getVoteParticipation(
+      workspaceId,
+      voteId,
+      request.workspaceRole || '',
+    );
   }
 }
 

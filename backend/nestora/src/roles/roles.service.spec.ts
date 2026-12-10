@@ -36,6 +36,7 @@ describe('RolesService', () => {
     };
 
     service = new RolesService(mockPrisma);
+    mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
   });
 
   describe('getAllPermissions', () => {
@@ -78,6 +79,22 @@ describe('RolesService', () => {
       mockPrisma.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'MANAGER', permissions: [{ code: 'roles:view' }] } });
       await expect(service.getAvailableRoles('ws-1', 'manager-id')).resolves.toEqual([]);
       expect(mockPrisma.role.findMany).not.toHaveBeenCalled();
+    });
+
+    it('offers MANAGER in Building and excludes it in Living while keeping each member role type-specific', async () => {
+      mockPrisma.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER', permissions: [] } });
+      mockPrisma.role.findMany.mockResolvedValue([
+        { id: 'manager', name: 'MANAGER', workspaceId: null, permissions: [] },
+        { id: 'resident', name: 'RESIDENT', workspaceId: null, permissions: [] },
+        { id: 'roommate', name: 'ROOMMATE', workspaceId: null, permissions: [] },
+      ]);
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
+      const buildingRoles = await service.getAvailableRoles('ws-1', 'owner-id');
+      expect(buildingRoles.map((role) => role.name)).toEqual(['MANAGER', 'RESIDENT']);
+
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: null, household: { workspaceId: 'ws-1' } });
+      const livingRoles = await service.getAvailableRoles('ws-1', 'owner-id');
+      expect(livingRoles.map((role) => role.name)).toEqual(['ROOMMATE']);
     });
   });
 
@@ -184,6 +201,35 @@ describe('RolesService', () => {
         }),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('rejects Building-only permissions in Living and accepts shared permissions in both types', async () => {
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: null, household: { workspaceId: 'ws-1' } });
+      mockPrisma.role.findFirst.mockResolvedValue(null);
+      mockPrisma.permission.findMany.mockResolvedValue([{ id: 'p1', code: 'maintenance:view' }]);
+      await expect(service.createCustomRole('ws-1', 'owner-id', {
+        name: 'LIVING_BUILDING_PERMISSION', permissionCodes: ['maintenance:view'],
+      }, true)).rejects.toThrow(/incompatible with LIVING.*maintenance:view/);
+
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
+      mockPrisma.permission.findMany.mockResolvedValue([{ id: 'p3', code: 'tasks:create' }]);
+      await expect(service.createCustomRole('ws-1', 'owner-id', {
+        name: 'BUILDING_LIVING_PERMISSION', permissionCodes: ['tasks:create'],
+      }, true)).rejects.toThrow(/incompatible with BUILDING.*tasks:create/);
+
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: null, household: { workspaceId: 'ws-1' } });
+      mockPrisma.permission.findMany.mockResolvedValue([{ id: 'p2', code: 'workspace:view' }]);
+      mockPrisma.role.create.mockResolvedValue({ id: 'r1', name: 'LIVING_SHARED', isCustom: true, workspaceId: 'ws-1', permissions: [] });
+      mockPrisma.auditLog.create.mockResolvedValue({});
+      await expect(service.createCustomRole('ws-1', 'owner-id', {
+        name: 'LIVING_SHARED', permissionCodes: ['workspace:view'],
+      }, true)).resolves.toMatchObject({ name: 'LIVING_SHARED' });
+
+      mockPrisma.workspace.findUnique.mockResolvedValue({ building: { workspaceId: 'ws-1' }, household: null });
+      mockPrisma.role.create.mockResolvedValue({ id: 'r2', name: 'BUILDING_SHARED', isCustom: true, workspaceId: 'ws-1', permissions: [] });
+      await expect(service.createCustomRole('ws-1', 'owner-id', {
+        name: 'BUILDING_SHARED', permissionCodes: ['workspace:view'],
+      }, true)).resolves.toMatchObject({ name: 'BUILDING_SHARED' });
+    });
   });
 
   describe('updateCustomRole', () => {
@@ -224,6 +270,21 @@ describe('RolesService', () => {
           name: 'HACKED_OWNER',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it.each([
+      ['LIVING', { building: null, household: { workspaceId: 'ws-1' } }, 'documents:manage', 'Building'],
+      ['BUILDING', { building: { workspaceId: 'ws-1' }, household: null }, 'tasks:create', 'Living'],
+    ])('rejects %s-incompatible permissions when updating a custom role', async (_type, workspace, code, _label) => {
+      mockPrisma.workspace.findUnique.mockResolvedValue(workspace);
+      mockPrisma.role.findUnique.mockResolvedValue({
+        id: 'custom-role', name: 'CUSTOM', isCustom: true, workspaceId: 'ws-1', permissions: [],
+      });
+      mockPrisma.permission.findMany.mockResolvedValue([{ id: 'p1', code }]);
+      await expect(service.updateCustomRole('ws-1', 'custom-role', 'owner-id', {
+        permissionCodes: [code],
+      }, true)).rejects.toThrow(new RegExp(`incompatible with ${_type}.*${code}`));
+      expect(mockPrisma.role.update).not.toHaveBeenCalled();
     });
   });
 

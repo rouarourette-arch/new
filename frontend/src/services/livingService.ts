@@ -21,6 +21,13 @@ import {
   GuestEntry,
   SharedFacility,
   FacilityReservation,
+  ChoreOccurrence,
+  ChoreProposal,
+  ChoreProposalStatus,
+  ChoreRotationMember,
+  ChoreTemplate,
+  ChoreTemplateState,
+  RecurringChoreFrequency,
 } from '../types';
 
 type ApiRecord = Record<string, any>;
@@ -38,12 +45,30 @@ export interface LivingReminder {
   isCompleted: boolean;
   category: string;
   createdAt: string;
-  createdBy?: { fullName: string };
+  createdBy?: { fullName: string; id?: string; avatar?: string | null } | null;
+  assignedMemberId?: string | null;
+  assignedMember?: { id: string; fullName: string; avatar?: string | null } | null;
 }
+
+const mapLivingReminder = (reminder: ApiRecord): LivingReminder => ({
+  id: reminder.id,
+  title: reminder.title,
+  message: reminder.message ?? '',
+  reminderDate: reminder.reminderDate,
+  isCompleted: reminder.isCompleted,
+  category: reminder.category ?? 'GENERAL',
+  createdAt: reminder.createdAt,
+  createdBy: reminder.user ?? null,
+  assignedMemberId: reminder.assignedMemberId ?? null,
+  assignedMember: reminder.assignedMember ?? null,
+});
 
 export interface LivingShoppingList {
   id: string;
   name: string;
+  listType?: 'MONTHLY' | 'RESTOCK';
+  monthKey?: string | null;
+  history?: ApiRecord[];
   items: ApiRecord[];
 }
 
@@ -60,6 +85,7 @@ export interface CreateExpensePayload {
     amount?: number;
   }[];
   description?: string;
+  creationRequestId?: string;
 }
 
 export interface CreateTaskPayload {
@@ -67,14 +93,61 @@ export interface CreateTaskPayload {
   priority: string;
   description?: string;
   dueDate?: string;
-  assigneeIds?: string[];
+  assignedUserIds?: string[];
+}
+
+export interface ChoreOccurrenceFilters {
+  fromDate?: string;
+  toDate?: string;
+  status?: ChoreOccurrence['status'];
+  assignedUserId?: string;
+  templateId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface RecurringChorePayload {
+  title: string;
+  description?: string;
+  frequency: RecurringChoreFrequency;
+  customIntervalDays?: number;
+  startDate: string;
+  endDate?: string;
+  dueOffsetDays?: number;
+  rotationMemberUserIds?: string[];
+}
+
+export interface UpdateRecurringChorePayload {
+  title?: string;
+  description?: string | null;
+  frequency?: RecurringChoreFrequency;
+  customIntervalDays?: number;
+  startDate?: string;
+  endDate?: string | null;
+  dueOffsetDays?: number;
+}
+
+export interface ChoreProposalPayload extends Omit<RecurringChorePayload, 'rotationMemberUserIds'> {
+  rotationMemberUserIds: string[];
+}
+
+export interface ChoreProposalPage {
+  proposals: ChoreProposal[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
 export interface CreateBillPayload {
   name: string;
+  provider?: string;
+  category: BillReminder['category'];
   amount: number;
+  billingPeriod?: string;
+  issueDate?: string;
   dueDate: string;
   isRecurring?: boolean;
+  frequency?: string;
+  reminderDaysBefore?: number;
+  assignedMemberId?: string | null;
 }
 
 const toDateString = (value?: string | Date | null): string => {
@@ -89,26 +162,94 @@ const toDateString = (value?: string | Date | null): string => {
   return date.toISOString().split('T')[0];
 };
 
-const mapExpense = (exp: ApiRecord): Expense => ({
-  id: exp.id,
-  title: exp.title,
-  category: exp.category,
-  amount: Number(exp.amount),
-  paidById: exp.payerUserId ?? exp.payer?.id ?? '',
-  paidByName: exp.payer?.fullName ?? exp.payer?.name ?? null,
-  date: toDateString(exp.expenseDate ?? exp.date),
-  splitType: exp.splitMethod ?? exp.splitType,
-  splitWith: (exp.shares ?? []).map((share: ApiRecord) => ({
-    memberId: share.userId,
-    memberName: share.user?.fullName ?? share.user?.name ?? null,
-    shareAmount: Number(share.shareAmount),
-    settled: share.isPaid,
-  })),
-  notes: exp.description ?? null,
-});
+const mapExpense = (exp: ApiRecord): Expense => {
+  const debts: ApiRecord[] = exp.debts ?? [];
+  const payerShare = (exp.shares ?? []).find((s: ApiRecord) => s.isPaid === true);
+  const paidById =
+    exp.payerUserId ??
+    exp.payer?.id ??
+    payerShare?.userId ??
+    exp.debts?.[0]?.creditorId ??
+    '';
+  const paidByName =
+    exp.payer?.fullName ??
+    exp.payer?.name ??
+    payerShare?.user?.fullName ??
+    payerShare?.user?.name ??
+    exp.debts?.[0]?.creditor?.fullName ??
+    exp.debts?.[0]?.creditor?.name ??
+    null;
+
+  return {
+    id: exp.id,
+    createdById: exp.createdById ?? null,
+    createdByName: exp.createdBy?.fullName ?? exp.createdBy?.name ?? null,
+    title: exp.title,
+    category: exp.category,
+    amount: Number(exp.amount),
+    paidById,
+    paidByName,
+    date: toDateString(exp.expenseDate ?? exp.date),
+    splitType: exp.splitMethod ?? exp.splitType,
+    splitWith: (exp.shares ?? []).map((share: ApiRecord) => {
+      const debt = debts.find((item) => item.debtorId === share.userId);
+      const debtAmount = debt ? Number(debt.amount) : 0;
+      const remainingAmount = share.remainingAmount != null
+        ? Number(share.remainingAmount)
+        : debt ? Number(debt.remainingAmount) : 0;
+      const paidAmount = share.paidAmount != null
+        ? Number(share.paidAmount)
+        : debt
+          ? Math.max(0, Math.round((debtAmount - remainingAmount) * 100) / 100)
+          : Number(share.isPaid ? share.shareAmount : 0);
+      const paymentStatus = share.paymentStatus ?? (debt
+        ? remainingAmount <= 0
+          ? 'PAID'
+          : paidAmount > 0
+            ? 'PARTIALLY_PAID'
+            : 'UNPAID'
+        : share.isPaid
+          ? 'PAID'
+          : 'UNPAID');
+
+      return {
+        memberId: share.userId,
+        memberName: share.user?.fullName ?? share.user?.name ?? null,
+        shareAmount: Number(share.shareAmount),
+        settled: paymentStatus === 'PAID',
+        debtId: debt?.id ?? null,
+        paymentStatus,
+        paidAmount,
+        remainingAmount: debt ? remainingAmount : 0,
+      };
+    }),
+    paymentStatus: exp.paymentStatus ?? (debts.length === 0
+      ? 'PAID'
+      : debts.every((debt) => Number(debt.remainingAmount) <= 0)
+        ? 'PAID'
+        : debts.some((debt) => Number(debt.remainingAmount) < Number(debt.amount))
+          ? 'PARTIALLY_PAID'
+          : 'UNPAID'),
+    notes: exp.description ?? null,
+  };
+};
 
 const mapTask = (task: ApiRecord): ChoreTask => {
-  const assignees = task.assignees ?? [];
+  const rawAssignees: ApiRecord[] = Array.isArray(task.assignees) ? task.assignees : [];
+  const seenAssigneeIds = new Set<string>();
+  const assignees = rawAssignees.flatMap((assignee) => {
+    const id = assignee.id ?? assignee.userId;
+    if (typeof id !== 'string' || seenAssigneeIds.has(id)) return [];
+    seenAssigneeIds.add(id);
+    return [{
+      id,
+      fullName: assignee.fullName ?? assignee.name ?? null,
+      name: assignee.name ?? assignee.fullName ?? null,
+      email: assignee.email ?? null,
+      avatar: assignee.avatar ?? assignee.avatarUrl ?? null,
+      avatarUrl: assignee.avatarUrl ?? assignee.avatar ?? null,
+    }];
+  });
   const firstAssignee = assignees[0];
 
   return {
@@ -117,7 +258,9 @@ const mapTask = (task: ApiRecord): ChoreTask => {
     description: task.description ?? null,
     area: task.area ?? null,
     frequency: task.frequency ?? null,
-    assignedToId: firstAssignee?.id ?? firstAssignee?.userId ?? null,
+    assignedUserIds: assignees.map(({ id }) => id),
+    assignees,
+    assignedToId: firstAssignee?.id ?? null,
     assignedToName:
       firstAssignee?.fullName ?? firstAssignee?.name ?? null,
     assignedAvatar: firstAssignee?.avatarUrl ?? null,
@@ -129,16 +272,120 @@ const mapTask = (task: ApiRecord): ChoreTask => {
   };
 };
 
+const toDateTimeString = (value?: string | Date | null): string | null => {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
+
+const mapRotationMember = (member: ApiRecord, index: number): ChoreRotationMember => ({
+  memberId: member.memberId ?? member.userId,
+  displayName: member.displayName ?? member.user?.fullName ?? 'Household member',
+  role: member.role?.name ?? member.role ?? null,
+  position: Number(member.position ?? index + 1),
+  active: member.active ?? member.status === 'ACTIVE',
+  enabled: member.enabled ?? member.user?.isActive ?? true,
+});
+
+const mapChoreTemplate = (template: ApiRecord): ChoreTemplate => ({
+  id: template.id,
+  title: template.title,
+  description: template.description ?? null,
+  frequency: template.frequency as RecurringChoreFrequency,
+  customIntervalDays: template.customIntervalDays ?? null,
+  startDate: toDateString(template.startDate),
+  endDate: template.endDate ? toDateString(template.endDate) : null,
+  dueOffsetDays: Number(template.dueOffsetDays ?? 0),
+  state: template.state as ChoreTemplateState,
+  nextSequence: Number(template.nextSequence ?? 1),
+  nextRotationUserId: template.nextRotationUserId ?? null,
+  rotationVersion: Number(template.rotationVersion ?? 1),
+  creator: template.creator ? { id: template.creator.id, fullName: template.creator.fullName } : null,
+  rotationMembers: requireArray<ApiRecord>(template.rotationMembers ?? [], 'chore template rotation members').map(mapRotationMember),
+  occurrenceCount: Number(template._count?.occurrences ?? template.occurrenceCount ?? 0),
+});
+
+const mapChoreOccurrence = (occurrence: ApiRecord): ChoreOccurrence => ({
+  id: occurrence.id,
+  templateId: occurrence.templateId,
+  title: occurrence.template?.title ?? occurrence.title ?? 'Recurring chore',
+  description: occurrence.template?.description ?? occurrence.description ?? null,
+  frequency: occurrence.template?.frequency ?? null,
+  sequence: Number(occurrence.sequence ?? 0),
+  scheduledDate: toDateString(occurrence.scheduledDate),
+  dueDate: occurrence.dueDate ? toDateString(occurrence.dueDate) : null,
+  dueAt: toDateTimeString(occurrence.dueAt),
+  status: occurrence.status,
+  assignedUserId: occurrence.assignedUserId ?? null,
+  assignedUserName: occurrence.assignedUser?.fullName ?? occurrence.assignedUserNameSnapshot ?? null,
+  completedAt: toDateTimeString(occurrence.completedAt),
+  completedByName: occurrence.completedBy?.fullName ?? occurrence.completedByNameSnapshot ?? null,
+  cancelledAt: toDateTimeString(occurrence.cancelledAt),
+  cancelledByName: occurrence.cancelledBy?.fullName ?? occurrence.cancelledByNameSnapshot ?? null,
+  cancellationReason: occurrence.cancellationReason ?? null,
+  events: requireArray<ApiRecord>(occurrence.events ?? [], 'chore occurrence events').map((event) => ({
+    id: event.id,
+    eventType: event.eventType,
+    previousStatus: event.previousStatus ?? null,
+    newStatus: event.newStatus ?? null,
+    actorNameSnapshot: event.actor?.fullName ?? event.actorNameSnapshot ?? null,
+    note: event.note ?? null,
+    createdAt: toDateTimeString(event.createdAt) ?? '',
+  })),
+});
+
+const mapChoreProposal = (proposal: ApiRecord): ChoreProposal => ({
+  id: proposal.id,
+  title: proposal.title,
+  description: proposal.description ?? null,
+  frequency: proposal.frequency as RecurringChoreFrequency,
+  customIntervalDays: proposal.customIntervalDays ?? null,
+  startDate: toDateString(proposal.startDate),
+  endDate: proposal.endDate ? toDateString(proposal.endDate) : null,
+  dueOffsetDays: Number(proposal.dueOffsetDays ?? 0),
+  rotationMemberUserIds: requireArray<string>(proposal.rotationMemberUserIds ?? [], 'proposal rotation member IDs'),
+  proposedRotationMembers: requireArray<ApiRecord>(proposal.proposedRotationMembers ?? [], 'proposal rotation members').map((member) => ({
+    userId: member.userId,
+    displayName: member.displayName ?? 'Unavailable member',
+    role: member.role ?? null,
+    active: member.active === true,
+  })),
+  status: proposal.status as ChoreProposalStatus,
+  proposerNameSnapshot: proposal.proposerNameSnapshot ?? null,
+  proposer: proposal.proposer ?? null,
+  reviewerNameSnapshot: proposal.reviewerNameSnapshot ?? null,
+  reviewer: proposal.reviewer ?? null,
+  reviewedAt: toDateTimeString(proposal.reviewedAt),
+  rejectionReason: proposal.rejectionReason ?? null,
+  approvedTemplate: proposal.approvedTemplate ?? null,
+  createdAt: toDateTimeString(proposal.createdAt) ?? '',
+  updatedAt: toDateTimeString(proposal.updatedAt) ?? '',
+});
+
 const mapBill = (bill: ApiRecord): BillReminder => ({
   id: bill.id,
   title: bill.name,
   provider: bill.provider ?? null,
+  category: bill.category,
   amount: Number(bill.amount),
+  billingPeriod: bill.billingPeriod ?? null,
+  issueDate: toDateString(bill.issueDate),
   dueDate: toDateString(bill.dueDate),
   frequency: bill.frequency ?? (bill.isRecurring ? 'Monthly' : 'One-Time'),
-  category: bill.category ?? null,
   status: bill.status,
-  autoRemindDays: bill.autoRemindDays ?? null,
+  autoRemindDays: bill.reminderDaysBefore ?? null,
+  assignedMemberId: bill.assignedMemberId ?? null,
+  assignedMember: bill.assignedMember ?? null,
+  payments: Array.isArray(bill.payments) ? bill.payments.map((payment: ApiRecord) => ({
+    id: payment.id,
+    amount: Number(payment.amount),
+    paidAt: toDateTimeString(payment.paidAt) ?? '',
+    createdAt: toDateTimeString(payment.createdAt) ?? '',
+    payerId: payment.payerId ?? null,
+    payerNameSnapshot: payment.payerNameSnapshot,
+    billNameSnapshot: payment.billNameSnapshot,
+    payer: payment.payer ?? null,
+  })) : [],
 });
 
 const mapRule = (rule: ApiRecord): LivingRule => ({
@@ -183,6 +430,7 @@ const mapMaintenanceRequest = (request: ApiRecord): LivingMaintenanceRequest => 
   dateSubmitted: toDateString(request.createdAt),
   description: request.description,
   resolvedAt: request.resolvedAt ?? null,
+  providerAssignmentId: request.providerAssignmentId ?? null,
 });
 
 const mapGuest = (guest: ApiRecord): GuestEntry => ({
@@ -224,9 +472,13 @@ const mapReservation = (reservation: ApiRecord): FacilityReservation => ({
 export const livingService = {
   // ----------------- Expenses -----------------
 
-  async getExpenses(workspaceId: string): Promise<Expense[]> {
+  async getExpenses(
+    workspaceId: string,
+    params?: { fromDate?: string; toDate?: string }
+  ): Promise<Expense[]> {
     const res = await apiClient.get<{ expenses: ApiRecord[] }>(
-      `/households/${workspaceId}/expenses`
+      `/households/${workspaceId}/expenses`,
+      { params }
     );
 
     return requireArray<ApiRecord>(res.expenses, 'household expenses').map(mapExpense);
@@ -247,6 +499,7 @@ export const livingService = {
         payerUserId: payload.payerUserId,
         expenseDate: payload.date,
         description: payload.description,
+        creationRequestId: payload.creationRequestId,
       }
     );
 
@@ -277,13 +530,13 @@ export const livingService = {
     workspaceId: string,
     expenseId: string,
     payload: ApiRecord
-  ): Promise<ApiRecord> {
+  ): Promise<Expense> {
     const res = await apiClient.patch<{ expense: ApiRecord }>(
       `/households/${workspaceId}/expenses/${expenseId}`,
       payload
     );
 
-    return res.expense;
+    return mapExpense(res.expense);
   },
 
   // ----------------- Debts & Settlements -----------------
@@ -296,12 +549,33 @@ export const livingService = {
     return requireArray<ApiRecord>(res.debts, 'household debts');
   },
 
+  async createManualDebt(workspaceId: string, payload: {
+    debtorId: string;
+    creditorId: string;
+    amount: number;
+    description: string;
+    dueDate?: string;
+  }): Promise<ApiRecord> {
+    const res = await apiClient.post<{ debt: ApiRecord }>(
+      `/households/${workspaceId}/debts`,
+      payload,
+    );
+    return res.debt;
+  },
+
   async getDebtsSummary(workspaceId: string): Promise<ApiRecord | null> {
     const res = await apiClient.get<{ summary: ApiRecord }>(
       `/households/${workspaceId}/debts/summary`
     );
 
     return res.summary ?? null;
+  },
+
+  async getHousehold(workspaceId: string): Promise<ApiRecord | null> {
+    const res = await apiClient.get<{ household: ApiRecord }>(
+      `/households/${workspaceId}`
+    );
+    return res.household ?? null;
   },
 
   async getSettlements(
@@ -313,6 +587,7 @@ export const livingService = {
 
     return requireArray<ApiRecord>(res.settlements, 'household settlements').map((settlement) => ({
       id: settlement.id,
+      debtId: settlement.debtId,
       fromMemberId: settlement.debt?.debtorId ?? '',
       fromMemberName:
         settlement.debt?.debtor?.fullName ??
@@ -324,11 +599,20 @@ export const livingService = {
         settlement.debt?.creditor?.name ??
         null,
       amount: Number(settlement.amount),
+      status: settlement.status ?? 'CONFIRMED',
+      submittedById: settlement.user?.id ?? settlement.userId,
+      submittedByName: settlement.user?.fullName ?? null,
+      submittedAt: settlement.submittedAt ?? settlement.settlementDate,
+      decidedAt: settlement.decidedAt ?? null,
+      decisionByName: settlement.decisionBy?.fullName ?? null,
+      rejectionReason: settlement.rejectionReason ?? null,
       note: settlement.note ?? null,
-      date: toDateString(
-        settlement.settlementDate ?? settlement.createdAt
-      ),
-      status: settlement.status,
+        method: settlement.method ?? null,
+      debtSource: settlement.debt?.source,
+      debtDescription: settlement.debt?.description ?? null,
+      expenseTitle: settlement.debt?.expense?.title ?? null,
+      date: toDateString(settlement.submittedAt ?? settlement.createdAt ?? settlement.settlementDate),
+      settlementDate: toDateString(settlement.settlementDate),
     }));
   },
 
@@ -353,11 +637,24 @@ export const livingService = {
     );
   },
 
+  async confirmDebtPayment(workspaceId: string, debtId: string, settlementId: string): Promise<ApiRecord> {
+    return apiClient.post(`/households/${workspaceId}/debts/${debtId}/settlements/${settlementId}/confirm`, {});
+  },
+
+  async rejectDebtPayment(workspaceId: string, debtId: string, settlementId: string, reason?: string): Promise<ApiRecord> {
+    return apiClient.post(`/households/${workspaceId}/debts/${debtId}/settlements/${settlementId}/reject`, { reason });
+  },
+
   // ----------------- Tasks -----------------
 
-  async getTasks(workspaceId: string): Promise<ChoreTask[]> {
+  async getTasks(
+    workspaceId: string,
+    filters: { status?: ChoreTask['status']; priority?: string; assignedUserId?: string } = {},
+  ): Promise<ChoreTask[]> {
+    const options = Object.keys(filters).length ? { params: filters } : undefined;
     const res = await apiClient.get<{ tasks: ApiRecord[] }>(
-      `/households/${workspaceId}/tasks`
+      `/households/${workspaceId}/tasks`,
+      options
     );
 
     return requireArray<ApiRecord>(res.tasks, 'household tasks').map(mapTask);
@@ -380,8 +677,8 @@ export const livingService = {
       body.dueDate = payload.dueDate;
     }
 
-    if (payload.assigneeIds !== undefined) {
-      body.assignedUserIds = payload.assigneeIds;
+    if (payload.assignedUserIds !== undefined) {
+      body.assignedUserIds = payload.assignedUserIds;
     }
 
     const res = await apiClient.post<{ task: ApiRecord }>(
@@ -396,24 +693,25 @@ export const livingService = {
     workspaceId: string,
     taskId: string,
     status: string
-  ): Promise<void> {
-    await apiClient.patch(
+  ): Promise<ChoreTask> {
+    const res = await apiClient.patch<{ task: ApiRecord }>(
       `/households/${workspaceId}/tasks/${taskId}/status`,
       { status }
     );
+    return mapTask(res.task);
   },
 
   async updateTask(
     workspaceId: string,
     taskId: string,
     payload: ApiRecord
-  ): Promise<ApiRecord> {
+  ): Promise<ChoreTask> {
     const res = await apiClient.patch<{ task: ApiRecord }>(
       `/households/${workspaceId}/tasks/${taskId}`,
       payload
     );
 
-    return res.task;
+    return mapTask(res.task);
   },
 
   async deleteTask(
@@ -423,6 +721,150 @@ export const livingService = {
     await apiClient.delete(
       `/households/${workspaceId}/tasks/${taskId}`
     );
+  },
+
+  // ----------------- Recurring Chores -----------------
+
+  async getChoreOccurrences(
+    workspaceId: string,
+    filters: ChoreOccurrenceFilters = {},
+  ): Promise<{ occurrences: ChoreOccurrence[]; pagination: ChoreProposalPage['pagination'] }> {
+    const res = await apiClient.get<{ occurrences: ApiRecord[]; pagination: ChoreProposalPage['pagination'] }>(
+      `/households/${workspaceId}/chore-occurrences`,
+      { params: { ...filters } },
+    );
+    return {
+      occurrences: requireArray<ApiRecord>(res.occurrences, 'chore occurrences').map(mapChoreOccurrence),
+      pagination: res.pagination,
+    };
+  },
+
+  async completeChoreOccurrence(workspaceId: string, occurrenceId: string): Promise<ChoreOccurrence> {
+    const res = await apiClient.patch<{ occurrence: ApiRecord }>(
+      `/households/${workspaceId}/chore-occurrences/${occurrenceId}/complete`,
+      {},
+    );
+    return mapChoreOccurrence(res.occurrence);
+  },
+
+  async cancelChoreOccurrence(
+    workspaceId: string,
+    occurrenceId: string,
+    reason?: string,
+  ): Promise<ChoreOccurrence> {
+    const res = await apiClient.patch<{ occurrence: ApiRecord }>(
+      `/households/${workspaceId}/chore-occurrences/${occurrenceId}/cancel`,
+      reason ? { reason } : {},
+    );
+    return mapChoreOccurrence(res.occurrence);
+  },
+
+  async getChoreTemplates(workspaceId: string): Promise<ChoreTemplate[]> {
+    const res = await apiClient.get<{ templates: ApiRecord[] }>(
+      `/households/${workspaceId}/chore-templates`,
+    );
+    return requireArray<ApiRecord>(res.templates, 'chore templates').map(mapChoreTemplate);
+  },
+
+  async createChoreTemplate(workspaceId: string, payload: RecurringChorePayload): Promise<ChoreTemplate> {
+    const res = await apiClient.post<{ template: ApiRecord }>(
+      `/households/${workspaceId}/chore-templates`,
+      payload,
+    );
+    return mapChoreTemplate(res.template);
+  },
+
+  async updateChoreTemplate(
+    workspaceId: string,
+    templateId: string,
+    payload: UpdateRecurringChorePayload,
+  ): Promise<ChoreTemplate> {
+    const res = await apiClient.patch<{ template: ApiRecord }>(
+      `/households/${workspaceId}/chore-templates/${templateId}`,
+      payload,
+    );
+    return mapChoreTemplate(res.template);
+  },
+
+  async pauseChoreTemplate(workspaceId: string, templateId: string): Promise<ChoreTemplate> {
+    const res = await apiClient.patch<{ template: ApiRecord }>(
+      `/households/${workspaceId}/chore-templates/${templateId}/pause`,
+      {},
+    );
+    return mapChoreTemplate(res.template);
+  },
+
+  async resumeChoreTemplate(workspaceId: string, templateId: string): Promise<ChoreTemplate> {
+    const res = await apiClient.patch<{ template: ApiRecord }>(
+      `/households/${workspaceId}/chore-templates/${templateId}/resume`,
+      {},
+    );
+    return mapChoreTemplate(res.template);
+  },
+
+  async archiveChoreTemplate(workspaceId: string, templateId: string): Promise<ChoreTemplate> {
+    const res = await apiClient.patch<{ template: ApiRecord }>(
+      `/households/${workspaceId}/chore-templates/${templateId}/archive`,
+      {},
+    );
+    return mapChoreTemplate(res.template);
+  },
+
+  async getChoreRotationMembers(workspaceId: string, templateId: string): Promise<ChoreRotationMember[]> {
+    const res = await apiClient.get<{ members: ApiRecord[] }>(
+      `/households/${workspaceId}/chore-templates/${templateId}/rotation-members`,
+    );
+    return requireArray<ApiRecord>(res.members, 'chore rotation members').map(mapRotationMember);
+  },
+
+  async replaceChoreRotationMembers(
+    workspaceId: string,
+    templateId: string,
+    memberIds: string[],
+  ): Promise<ChoreRotationMember[]> {
+    const res = await apiClient.put<{ members: ApiRecord[] }>(
+      `/households/${workspaceId}/chore-templates/${templateId}/rotation-members`,
+      { memberIds },
+    );
+    return requireArray<ApiRecord>(res.members, 'chore rotation members').map(mapRotationMember);
+  },
+
+  async getChoreProposals(
+    workspaceId: string,
+    filters: { status?: ChoreProposalStatus; page?: number; limit?: number } = {},
+  ): Promise<ChoreProposalPage> {
+    const res = await apiClient.get<{ proposals: ApiRecord[]; pagination: ChoreProposalPage['pagination'] }>(
+      `/households/${workspaceId}/chore-proposals`,
+      { params: filters },
+    );
+    return {
+      proposals: requireArray<ApiRecord>(res.proposals, 'chore proposals').map(mapChoreProposal),
+      pagination: res.pagination,
+    };
+  },
+
+  async createChoreProposal(workspaceId: string, payload: ChoreProposalPayload): Promise<ChoreProposal> {
+    const res = await apiClient.post<{ proposal: ApiRecord }>(
+      `/households/${workspaceId}/chore-proposals`,
+      payload,
+    );
+    return mapChoreProposal(res.proposal);
+  },
+
+  async approveChoreProposal(workspaceId: string, proposalId: string): Promise<{ proposal: ChoreProposal; template: ChoreTemplate }> {
+    const res = await apiClient.patch<{ proposal: ApiRecord; template: ApiRecord }>(
+      `/households/${workspaceId}/chore-proposals/${proposalId}/approve`,
+      {},
+    );
+    return { proposal: mapChoreProposal(res.proposal), template: mapChoreTemplate(res.template) };
+  },
+
+  async rejectChoreProposal(workspaceId: string, proposalId: string, reason?: string): Promise<ChoreProposal> {
+    const res = await apiClient.patch<{ proposal: ApiRecord }>(
+      `/households/${workspaceId}/chore-proposals/${proposalId}/reject`,
+      reason ? { reason } : {},
+    );
+    return mapChoreProposal(res.proposal);
   },
 
   // ----------------- Shopping Lists -----------------
@@ -435,20 +877,25 @@ export const livingService = {
     return requireArray<ApiRecord>(res.lists, 'shopping lists').map((list) => ({
       id: list.id,
       name: list.name,
+      listType: list.listType ?? 'RESTOCK',
+      monthKey: list.monthKey ?? null,
+      history: list.history ?? [],
       items: list.items ?? [],
     }));
   },
 
   async createShoppingList(
     workspaceId: string,
-    name: string
+    name: string,
+    listType: 'MONTHLY' | 'RESTOCK' = 'RESTOCK',
+    monthKey?: string
   ): Promise<LivingShoppingList> {
     const res = await apiClient.post<{ list: ApiRecord }>(
       `/households/${workspaceId}/shopping-lists`,
-      { name }
+      { name, listType, ...(monthKey ? { monthKey } : {}) }
     );
 
-    return { id: res.list.id, name: res.list.name, items: res.list.items ?? [] };
+    return { id: res.list.id, name: res.list.name, listType: res.list.listType ?? listType, monthKey: res.list.monthKey ?? monthKey ?? null, history: res.list.history ?? [], items: res.list.items ?? [] };
   },
 
   async updateShoppingList(
@@ -540,6 +987,13 @@ export const livingService = {
     );
   },
 
+  async reviewShoppingItem(workspaceId: string, listId: string, itemId: string, approve: boolean): Promise<ApiRecord> {
+    return apiClient.patch(
+      `/households/${workspaceId}/shopping-lists/${listId}/items/${itemId}/review`,
+      { approve }
+    );
+  },
+
   async deleteShoppingItem(
     workspaceId: string,
     listId: string,
@@ -568,9 +1022,16 @@ export const livingService = {
       `/households/${workspaceId}/bills`,
       {
         name: payload.name,
+        provider: payload.provider,
+        category: payload.category,
         amount: payload.amount,
+        billingPeriod: payload.billingPeriod,
+        issueDate: payload.issueDate || undefined,
         dueDate: payload.dueDate,
         isRecurring: payload.isRecurring,
+        frequency: payload.frequency,
+        reminderDaysBefore: payload.reminderDaysBefore,
+        assignedMemberId: payload.assignedMemberId,
       }
     );
 
@@ -581,13 +1042,13 @@ export const livingService = {
     workspaceId: string,
     billId: string,
     payload: ApiRecord
-  ): Promise<ApiRecord> {
+  ): Promise<BillReminder> {
     const res = await apiClient.patch<{ bill: ApiRecord }>(
       `/households/${workspaceId}/bills/${billId}`,
       payload
     );
 
-    return res.bill;
+    return mapBill(res.bill);
   },
 
   async deleteBill(
@@ -604,10 +1065,26 @@ export const livingService = {
     billId: string,
     status: string
   ): Promise<void> {
-    await apiClient.patch(
-      `/households/${workspaceId}/bills/${billId}/status`,
-      { status }
+    await apiClient.patch(`/households/${workspaceId}/bills/${billId}/status`, { status });
+  },
+
+  async recordBillPayment(workspaceId: string, billId: string, amount: number): Promise<BillReminder> {
+    const res = await apiClient.post<{ bill: ApiRecord }>(
+      `/households/${workspaceId}/bills/${billId}/payments`, { amount },
     );
+    return mapBill(res.bill);
+  },
+
+  async getBillPaymentHistory(workspaceId: string, billId: string): Promise<BillReminder['payments']> {
+    const res = await apiClient.get<{ payments: ApiRecord[] }>(
+      `/households/${workspaceId}/bills/${billId}/payments`,
+    );
+    return requireArray<ApiRecord>(res.payments, 'bill payments').map((payment) => ({
+      id: payment.id, amount: Number(payment.amount), paidAt: toDateTimeString(payment.paidAt) ?? '',
+      createdAt: toDateTimeString(payment.createdAt) ?? '', payerId: payment.payerId ?? null,
+      payerNameSnapshot: payment.payerNameSnapshot, billNameSnapshot: payment.billNameSnapshot,
+      payer: payment.payer ?? null,
+    }));
   },
 
   // ----------------- Budgets -----------------
@@ -740,25 +1217,17 @@ export const livingService = {
       `/households/${workspaceId}/reminders`
     );
 
-    return requireArray<ApiRecord>(res.reminders, 'reminders').map((reminder) => ({
-      id: reminder.id,
-      title: reminder.title,
-      message: reminder.message,
-      reminderDate: reminder.reminderDate,
-      isCompleted: reminder.isCompleted,
-      category: reminder.category,
-      createdAt: reminder.createdAt,
-      createdBy: reminder.createdBy,
-    }));
+    return requireArray<ApiRecord>(res.reminders, 'reminders').map(mapLivingReminder);
   },
 
   async createReminder(
     workspaceId: string,
     payload: {
       title: string;
-      message: string;
+        message?: string;
       reminderDate: string;
       category?: string;
+      assignedMemberId?: string | null;
     }
   ): Promise<LivingReminder> {
     const res = await apiClient.post<{ reminder: ApiRecord }>(
@@ -766,20 +1235,20 @@ export const livingService = {
       payload
     );
 
-    return res.reminder as LivingReminder;
+    return mapLivingReminder(res.reminder);
   },
 
   async updateReminder(
     workspaceId: string,
     reminderId: string,
-    payload: ApiRecord
+    payload: Partial<Pick<LivingReminder, 'title' | 'message' | 'reminderDate' | 'category' | 'isCompleted' | 'assignedMemberId'>>
   ): Promise<LivingReminder> {
     const res = await apiClient.patch<{ reminder: ApiRecord }>(
       `/households/${workspaceId}/reminders/${reminderId}`,
       payload
     );
 
-    return res.reminder as LivingReminder;
+    return mapLivingReminder(res.reminder);
   },
 
   async deleteReminder(
@@ -827,6 +1296,7 @@ export const livingService = {
       content: string;
       category?: string;
       isPinned?: boolean;
+      clientRequestId?: string;
     }
   ): Promise<DiscussionTopic> {
     const res = await apiClient.post<{
@@ -874,6 +1344,7 @@ export const livingService = {
     payload: {
       content: string;
       parentId?: string;
+      clientRequestId?: string;
     }
   ): Promise<DiscussionComment> {
     const res = await apiClient.post<{
@@ -942,13 +1413,14 @@ export const livingService = {
   async sendChatMessage(
     workspaceId: string,
     conversationId: string,
-    content: string
+    content: string,
+    clientMessageId?: string
   ): Promise<ChatMessage> {
     const res = await apiClient.post<{
       message: ChatMessage;
     }>(
       `/households/${workspaceId}/chat/conversations/${conversationId}/messages`,
-      { content }
+      { content, ...(clientMessageId ? { clientMessageId } : {}) }
     );
 
     return res.message;
@@ -1322,6 +1794,22 @@ export const livingService = {
       payload
     );
 
+    return mapMaintenanceRequest(res.request);
+  },
+
+  async assignMaintenanceProvider(workspaceId: string, id: string, assignmentId: string): Promise<LivingMaintenanceRequest> {
+    const res = await apiClient.patch<{ request: ApiRecord }>(
+      `/households/${workspaceId}/maintenance/${id}/assignment/${encodeURIComponent(assignmentId)}`,
+      {},
+    );
+    return mapMaintenanceRequest(res.request);
+  },
+
+  async confirmMaintenanceRequest(workspaceId: string, id: string): Promise<LivingMaintenanceRequest> {
+    const res = await apiClient.post<{ request: ApiRecord }>(
+      `/households/${workspaceId}/maintenance/${id}/confirm-completion`,
+      {},
+    );
     return mapMaintenanceRequest(res.request);
   },
 

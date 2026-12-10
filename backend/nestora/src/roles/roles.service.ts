@@ -8,6 +8,10 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateCustomRoleDto } from './dto/create-custom-role.dto.js';
 import { UpdateCustomRoleDto } from './dto/update-custom-role.dto.js';
+import {
+  getIncompatibleWorkspacePermissions,
+  type WorkspacePermissionType,
+} from './permission-workspace-applicability.js';
 
 @Injectable()
 export class RolesService {
@@ -52,6 +56,7 @@ export class RolesService {
       throw new ForbiddenException('Active workspace membership is required');
     }
     const isOwner = member?.role.name === 'OWNER';
+    const workspaceType: WorkspacePermissionType = workspace.building ? 'BUILDING' : 'LIVING';
     const heldCodes = new Set(member?.role.permissions.map((permission) => permission.code) ?? []);
     if (!isOwner && !isPlatformAdmin && !heldCodes.has('roles:assign')) return [];
 
@@ -73,6 +78,7 @@ export class RolesService {
     return roles.filter((role) => {
       if (role.name === 'OWNER' || role.name === 'PROVIDER' || role.name === 'PLATFORM_ADMIN') return false;
       if (role.name === 'MANAGER' && !isOwner) return false;
+      if (role.name === 'MANAGER' && workspaceType !== 'BUILDING') return false;
       if (role.name === 'ROOMMATE' && !workspace.household) return false;
       if (role.name === 'RESIDENT' && !workspace.building) return false;
       if (role.permissions.some((permission) => permission.code.startsWith('admin:'))) return false;
@@ -150,6 +156,7 @@ export class RolesService {
   ) {
     const roleName = dto.name.trim().toUpperCase();
     this.validateWorkspaceRoleName(roleName);
+    const workspaceType = await this.getWorkspaceType(workspaceId);
 
     // Check duplicate name in workspace
     const existing = await this.prisma.role.findFirst({
@@ -180,6 +187,7 @@ export class RolesService {
       );
     }
     this.validateWorkspacePermissionCodes(dto.permissionCodes);
+    this.validatePermissionWorkspaceTypes(dto.permissionCodes, workspaceType);
 
     // Prevent privilege escalation: user cannot grant permissions they do not possess
     await this.assertNoPrivilegeEscalation(
@@ -246,6 +254,8 @@ export class RolesService {
       throw new BadRequestException('Cannot modify global predefined system roles');
     }
 
+    const workspaceType = await this.getWorkspaceType(workspaceId);
+
     let roleName = role.name;
     if (dto.name) {
       roleName = dto.name.trim().toUpperCase();
@@ -276,6 +286,7 @@ export class RolesService {
         throw new BadRequestException('One or more permission codes are invalid');
       }
       this.validateWorkspacePermissionCodes(dto.permissionCodes);
+      this.validatePermissionWorkspaceTypes(dto.permissionCodes, workspaceType);
 
       await this.assertNoPrivilegeEscalation(
         workspaceId,
@@ -407,6 +418,30 @@ export class RolesService {
   private validateWorkspacePermissionCodes(codes: string[]) {
     if (codes.some((code) => code.startsWith('admin:'))) {
       throw new BadRequestException('Platform permissions cannot be assigned to workspace roles');
+    }
+  }
+
+  private async getWorkspaceType(workspaceId: string): Promise<WorkspacePermissionType> {
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        building: { select: { workspaceId: true } },
+        household: { select: { workspaceId: true } },
+      },
+    });
+    if (!workspace) throw new NotFoundException('Workspace not found');
+    if (Boolean(workspace.building) === Boolean(workspace.household)) {
+      throw new ConflictException('Workspace specialization is invalid');
+    }
+    return workspace.building ? 'BUILDING' : 'LIVING';
+  }
+
+  private validatePermissionWorkspaceTypes(codes: string[], workspaceType: WorkspacePermissionType) {
+    const incompatible = getIncompatibleWorkspacePermissions(codes, workspaceType);
+    if (incompatible.length) {
+      throw new BadRequestException(
+        `Permission(s) incompatible with ${workspaceType} workspace: ${incompatible.join(', ')}`,
+      );
     }
   }
 

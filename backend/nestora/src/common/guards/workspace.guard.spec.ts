@@ -83,6 +83,24 @@ describe('WorkspaceGuard', () => {
     await expect(guard.canActivate(ctx)).rejects.toThrow(NotFoundException);
   });
 
+  it('requires Platform Admins to have active membership before entering a private household', async () => {
+    mockPrisma.workspace.findUnique.mockResolvedValue({
+      id: 'home-1',
+      name: 'Private household',
+      building: null,
+      household: { workspaceId: 'home-1' },
+    });
+    mockPrisma.membership.findUnique.mockResolvedValue(null);
+
+    const ctx = createMockContext({
+      user: { id: 'admin-1', isPlatformAdmin: true },
+      params: { workspaceId: 'home-1' },
+      headers: {},
+    });
+
+    await expect(guard.canActivate(ctx)).rejects.toThrow(ForbiddenException);
+  });
+
   it('allows active members and attaches workspace context, role, and permissions', async () => {
     const mockWorkspace = {
       id: 'ws-1',

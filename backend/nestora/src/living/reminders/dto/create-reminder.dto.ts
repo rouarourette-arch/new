@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -20,14 +21,14 @@ export class CreateReminderDto {
   @MaxLength(100)
   title!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'Check the STEG invoice under the microwave',
     description: 'Message details',
   })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(500)
-  message!: string;
+  message?: string;
 
   @ApiPropertyOptional({
     example: 'BILL',
@@ -43,6 +44,11 @@ export class CreateReminderDto {
   })
   @IsISO8601()
   reminderDate!: string;
+
+  @ApiPropertyOptional({ example: 'user-uuid', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  assignedMemberId?: string | null;
 }
 
 export class UpdateReminderDto {
@@ -68,6 +74,11 @@ export class UpdateReminderDto {
   @IsOptional()
   @IsISO8601()
   reminderDate?: string;
+
+  @ApiPropertyOptional({ example: 'user-uuid', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  assignedMemberId?: string | null;
 
   @ApiPropertyOptional({ example: true })
   @IsOptional()

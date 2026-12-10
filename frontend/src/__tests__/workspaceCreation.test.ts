@@ -89,6 +89,7 @@ describe('owner workspace creation', () => {
     expect(result).toEqual(created);
     expect(getWorkspaceDashboardPath(result)).toBe('/app/buildings');
     expect(getWorkspaceDashboardPath(workspace('LIVING'))).toBe('/app/living');
+    expect(getWorkspaceDashboardPath({ ...workspace('LIVING'), role: 'PROVIDER' })).toBe('/app/provider');
   });
 
   it('keeps the flow recoverable when refresh, verification, or selection fails', async () => {

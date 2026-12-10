@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Wrench,
   Plus,
@@ -15,6 +16,7 @@ import {
   Sliders,
   Send,
   Calendar,
+  Star,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -26,6 +28,7 @@ import { useData } from '../../contexts/DataContext';
 import { BuildingMaintenanceTicket, Intervention } from '../../types';
 
 export const BuildingsMaintenancePage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const {
     tickets,
     addTicket,
@@ -35,12 +38,23 @@ export const BuildingsMaintenancePage: React.FC = () => {
     interventions,
     createIntervention,
     updateIntervention,
+    rateIntervention,
     activeWorkspace,
+    activeWorkspaceId,
     units,
+    currentUser,
+    isWorkspaceDataLoading,
+    workspaceDataErrors,
+    refreshBuildingData,
   } = useData();
 
   const [activeTab, setActiveTab] = useState<'TICKETS' | 'INTERVENTIONS'>('TICKETS');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
+  const [selectedLocation, setSelectedLocation] = useState<string>('ALL');
+  const [locationType, setLocationType] = useState<'APARTMENT' | 'SHARED'>('SHARED');
+  const [reqLocationLabel, setReqLocationLabel] = useState('Entrance');
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
 
   // Submit Request Modal (Resident or Manager)
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
@@ -65,6 +79,10 @@ export const BuildingsMaintenancePage: React.FC = () => {
   const [progressTarget, setProgressTarget] = useState<Intervention | null>(null);
   const [newProgress, setNewProgress] = useState(50);
   const [newStatus, setNewStatus] = useState('IN_PROGRESS');
+  const [ratingTarget, setRatingTarget] = useState<BuildingMaintenanceTicket | null>(null);
+  const [ratingValue, setRatingValue] = useState(5);
+  const [ratingReview, setRatingReview] = useState('');
+  const [isSubmittingRating, setIsSubmittingRating] = useState(false);
 
   const permissions = new Set(activeWorkspace?.permissions ?? []);
   const canSubmitRequest = permissions.has('maintenance:submit');
@@ -72,64 +90,122 @@ export const BuildingsMaintenancePage: React.FC = () => {
   const canProcessRequests = permissions.has('maintenance:process');
   const canAssignInterventions = permissions.has('interventions:assign');
   const canUpdateInterventions = permissions.has('interventions:update');
+  const isProvider = activeWorkspace?.role?.toUpperCase() === 'PROVIDER';
+  const assignableProviders = providers.filter((provider) => provider.isApprovedForBuilding);
+  const maintenanceLoadError = workspaceDataErrors.find((error) => /maintenanceTickets|interventions|serviceProviders/i.test(error));
+
+  const handleRetry = useCallback(async () => {
+    if (isRetrying) return;
+    setIsRetrying(true);
+    try { await refreshBuildingData(); } finally { setIsRetrying(false); }
+  }, [isRetrying, refreshBuildingData]);
+
+  useEffect(() => {
+    void refreshBuildingData();
+  }, [activeWorkspaceId, refreshBuildingData]);
+
+  useEffect(() => {
+    const requestId = searchParams.get('requestId');
+    const interventionId = searchParams.get('interventionId');
+    if (interventionId && canUpdateInterventions) {
+      setActiveTab('INTERVENTIONS');
+    } else if (requestId && canViewRequests) {
+      setActiveTab('TICKETS');
+      setSelectedStatus('ALL');
+      setSelectedLocation('ALL');
+    }
+    const targetId = interventionId && canUpdateInterventions ? `calendar-intervention-${interventionId}` : requestId ? `calendar-request-${requestId}` : null;
+    if (!targetId) return;
+    const timer = window.setTimeout(() => document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchParams, canUpdateInterventions, canViewRequests, tickets, interventions]);
 
   const handleCreateRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reqTitle || !reqDesc) return;
-
-    await addTicket({
-      title: reqTitle,
-      buildingName: activeWorkspace?.name,
-      priority: reqPriority,
-      category: reqCategory,
-      apartmentId: reqUnitId || undefined,
-      status: 'NEW',
-      description: reqDesc,
-    });
-
-    setIsSubmitModalOpen(false);
-    setReqTitle('');
-    setReqDesc('');
-    setReqUnitId('');
+    if (!reqTitle.trim() || !reqDesc.trim() || (locationType === 'APARTMENT' && !reqUnitId) || (locationType === 'SHARED' && !reqLocationLabel.trim())) return;
+    setPageError(null);
+    try {
+      await addTicket({
+        title: reqTitle.trim(),
+        buildingName: activeWorkspace?.name,
+        priority: reqPriority,
+        category: reqCategory,
+        apartmentId: locationType === 'APARTMENT' ? reqUnitId : undefined,
+        locationLabel: locationType === 'SHARED' ? reqLocationLabel : undefined,
+        status: 'PENDING',
+        description: reqDesc.trim(),
+      });
+      setIsSubmitModalOpen(false);
+      setReqTitle('');
+      setReqDesc('');
+      setReqUnitId('');
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : 'Maintenance request could not be submitted.');
+    }
   };
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewTarget) return;
-    await reviewMaintenanceRequest(reviewTarget.id, reviewDecision, reviewNotes);
-    setReviewTarget(null);
-    setReviewNotes('');
+    setPageError(null);
+    try {
+      await reviewMaintenanceRequest(reviewTarget.id, reviewDecision, reviewNotes);
+      setReviewTarget(null);
+      setReviewNotes('');
+    } catch (error) { setPageError(error instanceof Error ? error.message : 'Request could not be updated.'); }
   };
 
   const handleDispatchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dispatchTicket || !dispatchProviderId) return;
 
-    await createIntervention({
-      maintenanceRequestId: dispatchTicket.id,
-      serviceProviderId: dispatchProviderId,
-      instructions: dispatchInstructions,
-      plannedDate: dispatchPlannedDate,
-    });
-
-    setDispatchTicket(null);
-    setDispatchProviderId('');
-    setDispatchInstructions('');
+    setPageError(null);
+    try {
+      await createIntervention({
+        maintenanceRequestId: dispatchTicket.id,
+        serviceProviderId: dispatchProviderId,
+        instructions: dispatchInstructions,
+        plannedDate: dispatchPlannedDate,
+      });
+      setDispatchTicket(null);
+      setDispatchProviderId('');
+      setDispatchInstructions('');
+    } catch (error) { setPageError(error instanceof Error ? error.message : 'Provider assignment failed.'); }
   };
 
   const handleProgressSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!progressTarget) return;
-    await updateIntervention(progressTarget.id, {
-      progress: newProgress,
-      status: newStatus,
-    });
-    setProgressTarget(null);
+    setPageError(null);
+    try {
+      await updateIntervention(progressTarget.id, { progress: newProgress, status: newStatus });
+      setProgressTarget(null);
+    } catch (error) { setPageError(error instanceof Error ? error.message : 'Intervention update failed.'); }
+  };
+
+  const handleConfirmCompletion = async (ticketId: string) => {
+    setPageError(null);
+    try { await updateTicketStatus(ticketId, 'COMPLETED'); }
+    catch (error) { setPageError(error instanceof Error ? error.message : 'Completion could not be confirmed.'); }
+  };
+
+  const handleRateProvider = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ratingTarget?.completedInterventionId) return;
+    setIsSubmittingRating(true);
+    setPageError(null);
+    try {
+      await rateIntervention(ratingTarget.completedInterventionId, { rating: ratingValue, review: ratingReview.trim() || undefined });
+      setRatingTarget(null); setRatingReview(''); setRatingValue(5);
+    } catch (error) { setPageError(error instanceof Error ? error.message : 'Provider review could not be saved.'); }
+    finally { setIsSubmittingRating(false); }
   };
 
   const filteredTickets = tickets.filter((t) => {
-    if (selectedStatus === 'ALL') return true;
-    return t.status === selectedStatus;
+    const statusMatches = selectedStatus === 'ALL' || t.status === selectedStatus;
+    const locationMatches = selectedLocation === 'ALL'
+      || (selectedLocation === 'APARTMENT' ? t.location?.startsWith('Apartment') : t.location?.startsWith('Shared area') || t.location === 'Shared building area');
+    return statusMatches && locationMatches;
   });
 
   const getPriorityBadge = (p: string) => {
@@ -185,7 +261,14 @@ export const BuildingsMaintenancePage: React.FC = () => {
         >
           Submit Maintenance Request
         </Button>}
+        <Button variant="secondary" size="sm" onClick={() => void handleRetry()} disabled={isRetrying}>
+          {isRetrying ? 'Refreshing…' : 'Refresh requests'}
+        </Button>
       </div>
+
+      {pageError && <Card role="alert" className="text-sm text-rose-700">{pageError}</Card>}
+      {maintenanceLoadError && <Card role="alert" className="flex items-center justify-between gap-3 text-sm text-rose-700"><span>{maintenanceLoadError}</span><Button variant="secondary" size="sm" onClick={() => void handleRetry()} disabled={isRetrying}>{isRetrying ? 'Retrying…' : 'Retry'}</Button></Card>}
+      {isWorkspaceDataLoading && <Card className="text-sm">Loading maintenance requests and interventions…</Card>}
 
       {/* Tabs */}
       <div className="flex border-b border-[#E3EAE4] dark:border-[#354A3D]">
@@ -226,10 +309,14 @@ export const BuildingsMaintenancePage: React.FC = () => {
               { id: 'COMPLETED', label: 'Resolved' },
             ]}
           />
+          <Select label="Location" value={selectedLocation} onChange={(event) => setSelectedLocation(event.target.value)}>
+            <option value="ALL">All locations</option><option value="APARTMENT">Apartments</option><option value="SHARED">Shared areas</option>
+          </Select>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {!isWorkspaceDataLoading && !maintenanceLoadError && filteredTickets.length === 0 && <Card className="md:col-span-2 text-sm text-[#78847C]">No maintenance requests match this view.</Card>}
             {filteredTickets.map((tkt) => (
-              <Card key={tkt.id} className="flex flex-col justify-between space-y-4">
+              <Card id={`calendar-request-${tkt.id}`} key={tkt.id} className="flex flex-col justify-between space-y-4">
                 <div className="space-y-3">
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2">
@@ -250,6 +337,8 @@ export const BuildingsMaintenancePage: React.FC = () => {
                       {tkt.description}
                     </p>
                   </div>
+                  {tkt.createdByName && <p className="text-xs text-[#78847C]">Reported by {tkt.createdByName}</p>}
+                  {tkt.history && tkt.history.length > 0 && <div className="border-l-2 border-[#DCE5DD] pl-3 space-y-1 text-xs text-[#78847C]">{tkt.history.map((event) => <p key={event.id}>{new Date(event.createdAt).toLocaleString()} · {event.action.replace(/_/g, ' ').toLowerCase()}{event.actorName ? ` · ${event.actorName}` : ''}</p>)}</div>}
 
                   {tkt.assignedProviderName && (
                     <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#1D2A23] border border-[#E3EAE4] dark:border-[#354A3D] space-y-1 text-xs text-[#78847C] dark:text-[#B1BDB4]">
@@ -295,7 +384,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                       </>
                     )}
 
-                    {canAssignInterventions && tkt.status === 'ACCEPTED' && (
+                    {canAssignInterventions && tkt.status === 'ACCEPTED' && !tkt.assignedProviderId && (
                       <Button
                         variant="secondary"
                         size="sm"
@@ -309,18 +398,20 @@ export const BuildingsMaintenancePage: React.FC = () => {
                       </Button>
                     )}
 
-                    {canProcessRequests && tkt.status !== 'COMPLETED' ? (
+                    {canProcessRequests && tkt.status === 'IN_PROGRESS' && tkt.completionPending && (
                       <Button
                         variant="ghost"
                         size="sm"
                         icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-                        onClick={() => updateTicketStatus(tkt.id, 'COMPLETED')}
+                        onClick={() => void handleConfirmCompletion(tkt.id)}
                       >
-                        Resolve
+                        Confirm Completion
                       </Button>
-                    ) : (
-                      <Badge variant="success" size="sm">Completed</Badge>
                     )}
+                    {tkt.status === 'COMPLETED' && <Badge variant="success" size="sm">Completed</Badge>}
+                    {canProcessRequests && tkt.status === 'COMPLETED' && tkt.completedInterventionId && tkt.providerReviewsAvailable !== false && (tkt.providerReviewId
+                      ? <Badge variant="neutral" size="sm">Provider rated</Badge>
+                      : <Button variant="outline" size="sm" icon={<Star className="h-3.5 w-3.5" />} onClick={() => setRatingTarget(tkt)}>Rate provider</Button>)}
                   </div>
                 </div>
               </Card>
@@ -333,8 +424,9 @@ export const BuildingsMaintenancePage: React.FC = () => {
       {activeTab === 'INTERVENTIONS' && canUpdateInterventions && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {!isWorkspaceDataLoading && !maintenanceLoadError && interventions.length === 0 && <Card className="md:col-span-2 text-sm text-[#78847C]">No assigned interventions are available.</Card>}
             {interventions.map((intv) => (
-              <Card key={intv.id} className="space-y-4">
+              <Card id={`calendar-intervention-${intv.id}`} key={intv.id} className="space-y-4">
                 <div className="flex items-start justify-between">
                   <div>
                     <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
@@ -358,6 +450,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
                       <strong>Planned Service Date:</strong> {intv.plannedDate}
                     </p>
                   )}
+                  {intv.history && intv.history.length > 0 && <div className="border-l-2 border-[#DCE5DD] pl-3 space-y-1 text-xs text-[#78847C]">{intv.history.map((event) => <p key={event.id}>{new Date(event.createdAt).toLocaleString()} · {event.action.replace(/_/g, ' ').toLowerCase()}{event.actorName ? ` · ${event.actorName}` : ''}</p>)}</div>}
                   <div>
                     <div className="flex justify-between text-xs font-semibold mb-1">
                       <span>Execution Progress</span>
@@ -411,10 +504,15 @@ export const BuildingsMaintenancePage: React.FC = () => {
           />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Select label="Apartment (optional)" value={reqUnitId} onChange={(e) => setReqUnitId(e.target.value)}>
-              <option value="">Common area / no apartment</option>
-              {units.map((unit) => <option key={unit.id} value={unit.id}>Unit {unit.unitNumber}</option>)}
+            <Select label="Issue Location" value={locationType} onChange={(e) => { setLocationType(e.target.value as 'APARTMENT' | 'SHARED'); setReqUnitId(''); }}>
+              <option value="SHARED">Shared building area</option><option value="APARTMENT">Specific apartment</option>
             </Select>
+            {locationType === 'APARTMENT' ? <Select label="Apartment" value={reqUnitId} onChange={(e) => setReqUnitId(e.target.value)} required>
+              <option value="">Select apartment</option>
+              {units.filter((unit) => !isProvider && (activeWorkspace?.role?.toUpperCase() !== 'RESIDENT' || unit.residentUserId === currentUser?.id)).map((unit) => <option key={unit.id} value={unit.id}>Apartment {unit.unitNumber}</option>)}
+            </Select> : <Select label="Shared Area" value={reqLocationLabel} onChange={(e) => setReqLocationLabel(e.target.value)} required>
+              {['Elevator', 'Entrance', 'Stairs', 'Roof', 'Facade', 'Parking', 'Other shared area'].map((area) => <option key={area} value={area}>{area}</option>)}
+            </Select>}
             <Select label="Issue Category" value={reqCategory} onChange={(e) => setReqCategory(e.target.value)}>
               {['PLUMBING', 'ELECTRICAL', 'HVAC', 'STRUCTURAL', 'ELEVATOR', 'CLEANING', 'GENERAL'].map((category) => <option key={category} value={category}>{category.replace(/_/g, ' ')}</option>)}
             </Select>
@@ -454,6 +552,17 @@ export const BuildingsMaintenancePage: React.FC = () => {
               Submit Ticket
             </Button>
           </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={!!ratingTarget} onClose={() => setRatingTarget(null)} title="Rate completed provider work" description="Ratings can be submitted once after management confirms the intervention.">
+        <form onSubmit={(event) => void handleRateProvider(event)} className="space-y-4">
+          <p className="text-sm font-semibold text-[#202B25] dark:text-[#F1F4F0]">{ratingTarget?.title}</p>
+          <Select label="Rating" value={String(ratingValue)} onChange={(event) => setRatingValue(Number(event.target.value))}>
+            {[5, 4, 3, 2, 1].map((score) => <option key={score} value={score}>{score} star{score === 1 ? '' : 's'}</option>)}
+          </Select>
+          <label className="block space-y-1 text-sm"><span className="font-medium text-[#526057] dark:text-[#C5CEC7]">Written review (optional)</span><textarea maxLength={2000} rows={4} value={ratingReview} onChange={(event) => setRatingReview(event.target.value)} className="w-full rounded-xl border border-[#E3EAE4] bg-white p-3 text-sm dark:border-[#354A3D] dark:bg-[#1D2A23]" /></label>
+          <div className="flex justify-end gap-3"><Button variant="ghost" type="button" onClick={() => setRatingTarget(null)}>Cancel</Button><Button type="submit" disabled={isSubmittingRating} isLoading={isSubmittingRating}>Submit rating</Button></div>
         </form>
       </Modal>
 
@@ -511,12 +620,13 @@ export const BuildingsMaintenancePage: React.FC = () => {
               required
             >
               <option value="">-- Choose Contractor --</option>
-              {providers.map((p) => (
+              {assignableProviders.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}{p.category ? ` (${p.category})` : ''}
                 </option>
               ))}
             </select>
+            {assignableProviders.length === 0 && <p className="mt-2 text-sm text-amber-700">No approved provider is currently assigned to this building.</p>}
             {dispatchProviderId && (() => {
               const selectedProv = providers.find((p) => p.id === dispatchProviderId);
               if (!selectedProv) return null;
@@ -555,7 +665,7 @@ export const BuildingsMaintenancePage: React.FC = () => {
             <Button variant="ghost" type="button" onClick={() => setDispatchTicket(null)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" disabled={!dispatchProviderId}>
+            <Button variant="primary" type="submit" disabled={!dispatchProviderId || assignableProviders.length === 0}>
               Dispatch Contractor
             </Button>
           </div>
@@ -589,9 +699,9 @@ export const BuildingsMaintenancePage: React.FC = () => {
             value={newStatus}
             onChange={(e) => setNewStatus(e.target.value)}
           >
-            <option value="ASSIGNED">Assigned</option>
+            <option value="SCHEDULED">Scheduled</option>
             <option value="IN_PROGRESS">In Progress</option>
-            <option value="COMPLETED">Completed & Verified</option>
+            {isProvider && <option value="COMPLETED">Work completed — awaiting management confirmation</option>}
           </Select>
 
           <div className="flex justify-end gap-3 pt-3">

@@ -30,12 +30,15 @@ import {
 } from './dto/facilities.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
+import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 
 @ApiTags('Living - Facilities & Reservations')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, PermissionsGuard)
+@RequirePermissions('workspace:view')
 @Controller('households/:workspaceId/facilities')
 export class FacilitiesController {
   constructor(private readonly facilitiesService: FacilitiesService) {}
@@ -45,14 +48,16 @@ export class FacilitiesController {
   // -------------------------------------------------------------
 
   @Post()
+  @RequirePermissions('workspace:edit')
   @ApiOperation({ summary: 'Add a shared facility' })
   @ApiParam({ name: 'workspaceId', description: 'Household Workspace ID' })
   @ApiCreatedResponse({ description: 'Facility created' })
   async create(
     @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
     @Body() dto: CreateFacilityDto,
   ) {
-    const facility = await this.facilitiesService.create(workspaceId, dto);
+    const facility = await this.facilitiesService.create(workspaceId, userId, dto);
     return { facility };
   }
 
@@ -60,8 +65,8 @@ export class FacilitiesController {
   @ApiOperation({ summary: 'List all facilities for this household' })
   @ApiParam({ name: 'workspaceId', description: 'Household Workspace ID' })
   @ApiOkResponse({ description: 'Facilities retrieved' })
-  async findAll(@Param('workspaceId') workspaceId: string) {
-    const facilities = await this.facilitiesService.findAll(workspaceId);
+  async findAll(@Param('workspaceId') workspaceId: string, @CurrentUser('id') userId: string) {
+    const facilities = await this.facilitiesService.findAll(workspaceId, userId);
     return { facilities };
   }
 
@@ -72,9 +77,10 @@ export class FacilitiesController {
   @ApiOkResponse({ description: 'Reservations retrieved' })
   async findAllReservations(
     @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
     @Query('facilityId') facilityId?: string,
   ) {
-    const reservations = await this.facilitiesService.findAllReservations(workspaceId, facilityId);
+    const reservations = await this.facilitiesService.findAllReservations(workspaceId, userId, facilityId);
     return { reservations };
   }
 
@@ -86,12 +92,14 @@ export class FacilitiesController {
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    const facility = await this.facilitiesService.findOne(workspaceId, id);
+    const facility = await this.facilitiesService.findOne(workspaceId, id, userId);
     return { facility };
   }
 
   @Patch(':id')
+  @RequirePermissions('workspace:edit')
   @ApiOperation({ summary: 'Update facility' })
   @ApiParam({ name: 'workspaceId', description: 'Household Workspace ID' })
   @ApiParam({ name: 'id', description: 'Facility ID' })
@@ -99,13 +107,15 @@ export class FacilitiesController {
   async update(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
     @Body() dto: UpdateFacilityDto,
   ) {
-    const facility = await this.facilitiesService.update(workspaceId, id, dto);
+    const facility = await this.facilitiesService.update(workspaceId, id, userId, dto);
     return { facility };
   }
 
   @Delete(':id')
+  @RequirePermissions('workspace:edit')
   @ApiOperation({ summary: 'Delete facility' })
   @ApiParam({ name: 'workspaceId', description: 'Household Workspace ID' })
   @ApiParam({ name: 'id', description: 'Facility ID' })
@@ -113,8 +123,9 @@ export class FacilitiesController {
   async delete(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.facilitiesService.delete(workspaceId, id);
+    return this.facilitiesService.delete(workspaceId, id, userId);
   }
 
   // -------------------------------------------------------------
@@ -180,9 +191,10 @@ export class FacilitiesController {
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
     @Param('reservationId') reservationId: string,
+    @CurrentUser('id') userId: string,
     @Body() dto: UpdateReservationDto,
   ) {
-    const reservation = await this.facilitiesService.updateReservation(workspaceId, id, reservationId, dto);
+    const reservation = await this.facilitiesService.updateReservation(workspaceId, id, reservationId, userId, dto);
     return { reservation };
   }
 
@@ -196,7 +208,8 @@ export class FacilitiesController {
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
     @Param('reservationId') reservationId: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.facilitiesService.deleteReservation(workspaceId, id, reservationId);
+    return this.facilitiesService.deleteReservation(workspaceId, id, reservationId, userId);
   }
 }

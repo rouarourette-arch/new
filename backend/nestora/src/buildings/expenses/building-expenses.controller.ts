@@ -50,8 +50,11 @@ export class BuildingExpensesController {
   @RequirePermissions('expenses:view')
   @ApiOperation({ summary: 'List all building expenses with payment summaries' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async findAll(@Param('workspaceId') workspaceId: string) {
-    const expenses = await this.expensesService.findAll(workspaceId);
+  async findAll(
+    @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    const expenses = await this.expensesService.findAll(workspaceId, userId);
     return { expenses };
   }
 
@@ -64,8 +67,9 @@ export class BuildingExpensesController {
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
   ) {
-    const expense = await this.expensesService.findOne(workspaceId, id);
+    const expense = await this.expensesService.findOne(workspaceId, id, userId);
     return { expense };
   }
 

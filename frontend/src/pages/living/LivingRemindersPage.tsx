@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Bell, Plus, Trash2, CheckCircle2, Circle, AlertTriangle, Clock, Tag } from 'lucide-react';
+import { Bell, Plus, Trash2, Edit2, CheckCircle2, Circle, AlertTriangle, Clock, Tag } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
@@ -7,8 +7,13 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { livingService } from '../../services/livingService';
+import { hasWorkspacePermission } from '../../services/workspaceNavigation';
 
 type Reminder = import('../../services/livingService').LivingReminder;
+const toLocalDateTimeInput = (value: string) => {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
 
 const CATEGORIES = [
   { value: 'GENERAL', label: 'General' },
@@ -27,7 +32,7 @@ const categoryColors: Record<string, string> = {
 };
 
 export const LivingRemindersPage: React.FC = () => {
-  const { activeWorkspaceId, currentUser } = useData();
+  const { activeWorkspaceId, activeWorkspace, members } = useData();
 
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,6 +42,7 @@ export const LivingRemindersPage: React.FC = () => {
 
   // Modal state
   const [showModal, setShowModal] = useState(false);
+  const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -44,7 +50,10 @@ export const LivingRemindersPage: React.FC = () => {
     message: '',
     reminderDate: '',
     category: 'GENERAL',
+    assignedMemberId: '',
   });
+  const canManageReminders = hasWorkspacePermission(activeWorkspace, 'reminders:manage') || hasWorkspacePermission(activeWorkspace, '*');
+  const activeHouseholdMembers = members.filter((member) => member.status === 'ACTIVE' && ['OWNER', 'ROOMMATE'].includes(member.role.toUpperCase()) && member.userId);
 
   const fetchReminders = useCallback(async () => {
     if (!activeWorkspaceId) return;
@@ -97,20 +106,42 @@ export const LivingRemindersPage: React.FC = () => {
     setFormError(null);
     setSubmitting(true);
     try {
-      const created = await livingService.createReminder(activeWorkspaceId, {
+      const values = {
         title: form.title.trim(),
         message: form.message.trim(),
         reminderDate: new Date(form.reminderDate).toISOString(),
         category: form.category,
-      });
-      setReminders((prev) => [created, ...prev]);
+        assignedMemberId: form.assignedMemberId || null,
+      };
+      if (editingReminder) {
+        const updated = await livingService.updateReminder(activeWorkspaceId, editingReminder.id, values);
+        setReminders((prev) => prev.map((r) => r.id === editingReminder.id ? updated : r));
+      } else {
+        const created = await livingService.createReminder(activeWorkspaceId, values);
+        setReminders((prev) => [created, ...prev]);
+      }
       setShowModal(false);
-      setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL' });
+      setEditingReminder(null);
+      setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL', assignedMemberId: '' });
     } catch (err: any) {
       setFormError(err?.message || 'Failed to create reminder.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const openCreate = () => {
+    setEditingReminder(null);
+    setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL', assignedMemberId: '' });
+    setFormError(null);
+    setShowModal(true);
+  };
+
+  const openEdit = (reminder: Reminder) => {
+    setEditingReminder(reminder);
+    setForm({ title: reminder.title, message: reminder.message ?? '', reminderDate: toLocalDateTimeInput(reminder.reminderDate), category: reminder.category, assignedMemberId: reminder.assignedMemberId ?? '' });
+    setFormError(null);
+    setShowModal(true);
   };
 
   const now = new Date();
@@ -136,10 +167,10 @@ export const LivingRemindersPage: React.FC = () => {
             Shared household reminders — visible to all members
           </p>
         </div>
-        <Button variant="primary" onClick={() => setShowModal(true)}>
+        {canManageReminders && <Button variant="primary" onClick={openCreate}>
           <Plus className="w-4 h-4 mr-1" />
           Add Reminder
-        </Button>
+        </Button>}
       </div>
 
       {/* Stats */}
@@ -207,10 +238,10 @@ export const LivingRemindersPage: React.FC = () => {
               ? 'No reminders in this category.'
               : 'Create a reminder to keep your household on track.'}
           </p>
-          <Button variant="primary" onClick={() => setShowModal(true)} className="mt-4">
+          {canManageReminders && <Button variant="primary" onClick={openCreate} className="mt-4">
             <Plus className="w-4 h-4 mr-1" />
             Add Reminder
-          </Button>
+          </Button>}
         </Card>
       ) : (
         <div className="space-y-3">
@@ -224,7 +255,7 @@ export const LivingRemindersPage: React.FC = () => {
                   reminder.isCompleted ? 'opacity-60' : ''
                 } ${overdueFl ? 'border-l-4 border-l-red-400' : ''}`}
               >
-                <button
+                {canManageReminders && <button
                   onClick={() => handleToggleComplete(reminder)}
                   className="mt-0.5 flex-shrink-0 text-[#234B3A] hover:text-[#8FAF9A] transition-colors"
                   title={reminder.isCompleted ? 'Mark as pending' : 'Mark as done'}
@@ -234,7 +265,7 @@ export const LivingRemindersPage: React.FC = () => {
                   ) : (
                     <Circle className="w-5 h-5" />
                   )}
-                </button>
+                </button>}
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -280,15 +311,23 @@ export const LivingRemindersPage: React.FC = () => {
                     </span>
                     {reminder.createdBy && <span>by {reminder.createdBy.fullName}</span>}
                   </div>
+                  <div className="mt-1 text-xs text-[#78847C]">Assigned to: {reminder.assignedMember?.fullName || 'No one'}</div>
                 </div>
 
-                <button
+                {canManageReminders && <button
+                  onClick={() => openEdit(reminder)}
+                  className="flex-shrink-0 text-[#78847C] hover:text-[#234B3A] transition-colors"
+                  title="Edit reminder"
+                >
+                  <Edit2 className="w-4 h-4" />
+                </button>}
+                {canManageReminders && <button
                   onClick={() => handleDelete(reminder.id)}
                   className="flex-shrink-0 text-[#78847C] hover:text-red-500 transition-colors"
                   title="Delete reminder"
                 >
                   <Trash2 className="w-4 h-4" />
-                </button>
+                </button>}
               </Card>
             );
           })}
@@ -300,10 +339,11 @@ export const LivingRemindersPage: React.FC = () => {
         isOpen={showModal}
         onClose={() => {
           setShowModal(false);
+          setEditingReminder(null);
           setFormError(null);
-          setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL' });
+          setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL', assignedMemberId: '' });
         }}
-        title="New Reminder"
+        title={editingReminder ? 'Edit Reminder' : 'New Reminder'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -325,7 +365,7 @@ export const LivingRemindersPage: React.FC = () => {
             <Input
               value={form.message}
               onChange={(e) => setForm((p) => ({ ...p, message: e.target.value }))}
-              placeholder="Optional additional details…"
+              placeholder="Optional description…"
             />
           </div>
 
@@ -353,6 +393,11 @@ export const LivingRemindersPage: React.FC = () => {
             ))}
           </Select>
 
+          <Select label="Assigned member" value={form.assignedMemberId} onChange={(e) => setForm((p) => ({ ...p, assignedMemberId: e.target.value }))}>
+            <option value="">No one</option>
+            {activeHouseholdMembers.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.email}</option>)}
+          </Select>
+
           {formError && (
             <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{formError}</p>
           )}
@@ -363,14 +408,15 @@ export const LivingRemindersPage: React.FC = () => {
               variant="outline"
               onClick={() => {
                 setShowModal(false);
+                setEditingReminder(null);
                 setFormError(null);
-                setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL' });
+                setForm({ title: '', message: '', reminderDate: '', category: 'GENERAL', assignedMemberId: '' });
               }}
             >
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting ? 'Saving…' : 'Create Reminder'}
+              {submitting ? 'Saving…' : editingReminder ? 'Save Changes' : 'Create Reminder'}
             </Button>
           </div>
         </form>

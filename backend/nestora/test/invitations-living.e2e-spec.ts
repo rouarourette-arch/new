@@ -25,7 +25,7 @@ describe('Living invitation registration and acceptance (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    const owner = await request(app.getHttpServer()).post('/api/auth/register').send({ fullName: 'Living Owner', email: `living_owner_${Date.now()}@example.com`, password: 'Password123!' }).expect(201);
+    const owner = await request(app.getHttpServer()).post('/api/auth/register').send({ fullName: 'Living Owner', email: `living_owner_${Date.now()}@example.com`, password: 'Password123!', onboardingJourney: 'OWNER' }).expect(201);
     ownerToken = owner.body.accessToken;
     ownerId = owner.body.user.id;
     const workspace = await request(app.getHttpServer()).post('/api/workspaces').set('Authorization', `Bearer ${ownerToken}`).send({ name: 'Invitation Living Home', type: 'LIVING' }).expect(201);

@@ -1,4 +1,4 @@
-import { IsArray, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateConversationDto {
@@ -22,5 +22,11 @@ export class SendMessageDto {
   @ApiProperty({ description: 'Message text content', example: 'Hey everyone, groceries arrived!' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(3000)
   content: string;
+
+  @ApiPropertyOptional({ description: 'Stable request UUID used to safely retry delivery' })
+  @IsOptional()
+  @IsUUID()
+  clientMessageId?: string;
 }

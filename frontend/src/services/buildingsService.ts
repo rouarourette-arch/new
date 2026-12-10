@@ -33,6 +33,125 @@ function requireArray<T>(value: unknown, resource: string): T[] {
   return value as T[];
 }
 
+function mapBuildingContribution(contribution: any, expense?: any): CommonContribution {
+  const sourceExpense = contribution.expense ?? expense;
+  const periodDate = sourceExpense?.expenseDate ?? contribution.dueDate;
+  return {
+    id: contribution.id,
+    apartmentId: contribution.apartmentId ?? contribution.apartment?.id ?? null,
+    expenseId: contribution.expenseId ?? sourceExpense?.id ?? null,
+    unitNumber: contribution.apartment?.number ?? null,
+    purpose: sourceExpense?.title ?? null,
+    category: sourceExpense?.category ?? null,
+    ownerName: contribution.apartment?.ownerships?.[0]?.user?.fullName ?? null,
+    period: periodDate
+      ? new Date(periodDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+      : null,
+    totalDue: Number(contribution.amount),
+    amountPaid: Number(contribution.paidAmount),
+    remainingBalance: Number(contribution.remainingAmount),
+    dueDate: contribution.dueDate ? new Date(contribution.dueDate).toISOString().split('T')[0] : null,
+    status: contribution.status === 'PAID' ? 'RECORDED_PAID' : contribution.status,
+    recordedDate: contribution.payments?.[0]?.paymentDate
+      ? new Date(contribution.payments[0].paymentDate).toISOString().split('T')[0]
+      : undefined,
+  };
+}
+
+function mapBuildingExpense(expense: any, workspaceId: string): BuildingExpense {
+  const contributions = Array.isArray(expense.contributions)
+    ? expense.contributions.map((contribution: any) => mapBuildingContribution(contribution, expense))
+    : undefined;
+  return {
+    id: expense.id,
+    title: expense.title,
+    description: expense.description,
+    amount: Number(expense.amount),
+    category: expense.category,
+    expenseDate: expense.expenseDate ? new Date(expense.expenseDate).toISOString().split('T')[0] : '',
+    status: expense.status,
+    buildingId: expense.buildingId ?? workspaceId,
+    contributionsCount: expense.contributionsCount ?? contributions?.length ?? null,
+    totalCollected: expense.totalPaid == null
+      ? contributions?.reduce((sum: number, contribution: CommonContribution) => sum + (contribution.amountPaid ?? 0), 0) ?? null
+      : Number(expense.totalPaid),
+    contributions,
+  };
+}
+
+function mapMaintenanceTicket(request: any): BuildingMaintenanceTicket {
+  const activeIntervention = request.interventions?.find((intervention: any) => !['COMPLETED', 'CANCELLED'].includes(intervention.status))
+    ?? request.interventions?.[0];
+  return {
+    id: request.id,
+    ticketNumber: request.ticketNumber ?? null,
+    title: request.title,
+    location: request.apartment?.number
+      ? `Apartment ${request.apartment.number}`
+      : request.locationLabel ? `Shared area: ${request.locationLabel}` : 'Shared building area',
+    locationLabel: request.apartment?.number ? `Apartment ${request.apartment.number}` : request.locationLabel ?? 'Shared building area',
+    category: request.category ?? null,
+    createdByName: request.user?.fullName ?? null,
+    priority: request.priority?.toUpperCase() ?? null,
+    status: request.status,
+    assignedProviderName: activeIntervention?.serviceProvider?.companyName,
+    assignedProviderId: activeIntervention?.serviceProviderId,
+    completionPending: request.interventions?.some((intervention: any) => intervention.status === 'COMPLETED' && intervention.progress === 100) ?? false,
+    completedInterventionId: request.status === 'COMPLETED' ? request.interventions?.find((intervention: any) => intervention.status === 'COMPLETED' && intervention.progress === 100)?.id ?? null : null,
+    providerReviewId: request.interventions?.find((intervention: any) => intervention.providerReview)?.providerReview?.id ?? null,
+    providerReviewsAvailable: request.providerReviewsAvailable === true,
+    createdAt: request.createdAt ? new Date(request.createdAt).toISOString().split('T')[0] : null,
+    description: request.description ?? '',
+    history: Array.isArray(request.history) ? request.history.map((event: any) => ({
+      id: event.id,
+      action: event.action,
+      createdAt: event.createdAt ? new Date(event.createdAt).toISOString() : '',
+      actorName: event.user?.fullName ?? null,
+    })) : [],
+  };
+}
+
+function mapBuildingIntervention(intervention: any): Intervention {
+  return {
+    id: intervention.id,
+    instructions: intervention.instructions,
+    plannedDate: intervention.plannedDate ? new Date(intervention.plannedDate).toISOString().split('T')[0] : undefined,
+    status: intervention.status,
+    progress: intervention.progress ?? 0,
+    completedAt: intervention.completedAt ? new Date(intervention.completedAt).toISOString() : null,
+    maintenanceRequestId: intervention.maintenanceRequestId,
+    serviceProviderId: intervention.serviceProviderId,
+    history: Array.isArray(intervention.history) ? intervention.history.map((event: any) => ({
+      id: event.id,
+      action: event.action,
+      createdAt: event.createdAt ? new Date(event.createdAt).toISOString() : '',
+      actorName: event.user?.fullName ?? null,
+    })) : [],
+    serviceProvider: intervention.serviceProvider ? {
+      id: intervention.serviceProvider.id,
+      name: intervention.serviceProvider.companyName,
+      category: intervention.serviceProvider.category ?? null,
+      contactPerson: intervention.serviceProvider.contactName,
+      phone: intervention.serviceProvider.phone,
+      email: intervention.serviceProvider.email,
+      isApprovedForBuilding: intervention.serviceProvider.isApprovedForBuilding,
+    } : undefined,
+    maintenanceRequest: intervention.maintenanceRequest ? {
+      id: intervention.maintenanceRequest.id,
+      title: intervention.maintenanceRequest.title,
+      location: intervention.maintenanceRequest.apartment?.number
+        ? `Apartment ${intervention.maintenanceRequest.apartment.number}`
+        : intervention.maintenanceRequest.locationLabel ? `Shared area: ${intervention.maintenanceRequest.locationLabel}` : 'Shared building area',
+      priority: intervention.maintenanceRequest.priority?.toUpperCase() ?? null,
+      status: intervention.maintenanceRequest.status,
+      createdAt: intervention.maintenanceRequest.createdAt
+        ? new Date(intervention.maintenanceRequest.createdAt).toISOString().split('T')[0]
+        : null,
+      description: intervention.maintenanceRequest.description ?? '',
+    } : undefined,
+  };
+}
+
 export const buildingsService = {
   // ----------------- Building Details -----------------
   async getBuilding(workspaceId: string): Promise<any> {
@@ -59,28 +178,36 @@ export const buildingsService = {
         floor: apt.floor,
         type: apt.type ?? null,
         areaSqFt: Number(apt.area),
-        ownershipSharePercentage: apt.currentOwners?.[0]?.ownershipPercentage
-          ? Number(apt.currentOwners[0].ownershipPercentage)
-          : null,
         residentName: apt.currentResidents?.[0]?.user?.fullName ?? null,
         ownerName: apt.currentOwners?.[0]?.user?.fullName ?? null,
         residentUserId: apt.currentResidents?.[0]?.user?.id ?? null,
         ownerUserId: apt.currentOwners?.[0]?.user?.id ?? null,
+        activeOwnershipId: apt.currentOwners?.[0]?.id ?? null,
+        activeResidencyId: apt.currentResidents?.[0]?.id ?? null,
+        description: apt.description ?? null,
         status: (apt.currentResidents?.length ? 'OCCUPIED' : 'VACANT') as 'OCCUPIED' | 'VACANT',
         currentMonthlyDues: apt.currentMonthlyDues == null ? null : Number(apt.currentMonthlyDues),
+        currentMonthlyDuesMonth: apt.currentMonthlyDuesMonth ?? null,
+        monthlyRent: apt.monthlyRent == null ? null : Number(apt.monthlyRent),
       };
     });
   },
 
+  async getUnitDetails(workspaceId: string, apartmentId: string): Promise<any> {
+    const res = await apiClient.get<{ apartment: any }>(`/buildings/${workspaceId}/apartments/${apartmentId}`);
+    return res.apartment;
+  },
+
   async createUnit(
     workspaceId: string,
-    payload: { unitNumber: string; floor: number; squareMeters: number; description?: string }
+    payload: { unitNumber: string; floor: number; squareMeters: number; description?: string; monthlyRent?: number }
   ): Promise<Unit> {
     const res = await apiClient.post<{ apartment: any }>(`/buildings/${workspaceId}/apartments`, {
       number: payload.unitNumber,
       floor: payload.floor,
       area: payload.squareMeters,
       description: payload.description,
+      monthlyRent: payload.monthlyRent,
     });
 
     const apt = res.apartment;
@@ -94,9 +221,13 @@ export const buildingsService = {
       ownerName: null,
       residentUserId: null,
       ownerUserId: null,
-      ownershipSharePercentage: null,
+      activeOwnershipId: null,
+      activeResidencyId: null,
+      description: apt.description ?? null,
       currentMonthlyDues: null,
-      status: null,
+      currentMonthlyDuesMonth: null,
+      monthlyRent: apt.monthlyRent == null ? null : Number(apt.monthlyRent),
+      status: 'VACANT',
     };
   },
 
@@ -111,11 +242,10 @@ export const buildingsService = {
   async assignOwnership(
     workspaceId: string,
     apartmentId: string,
-    payload: { userId: string; ownershipPercentage: number; startDate?: string }
+    payload: { userId: string; startDate?: string }
   ): Promise<any> {
     const res = await apiClient.post(`/buildings/${workspaceId}/apartments/${apartmentId}/ownerships`, {
       userId: payload.userId,
-      ownershipPercentage: payload.ownershipPercentage,
       ...(payload.startDate ? { startDate: payload.startDate } : {}),
     });
     return res;
@@ -134,21 +264,34 @@ export const buildingsService = {
     return res;
   },
 
+  async updateOwnership(
+    workspaceId: string,
+    apartmentId: string,
+    ownershipId: string,
+    payload: { endDate?: string | null }
+  ): Promise<any> {
+    return apiClient.patch(
+      `/buildings/${workspaceId}/apartments/${apartmentId}/ownerships/${ownershipId}`,
+      payload,
+    );
+  },
+
+  async updateResidency(
+    workspaceId: string,
+    apartmentId: string,
+    residencyId: string,
+    payload: { isPrimary?: boolean; endDate?: string | null }
+  ): Promise<any> {
+    return apiClient.patch(
+      `/buildings/${workspaceId}/apartments/${apartmentId}/residencies/${residencyId}`,
+      payload,
+    );
+  },
+
   // ----------------- Building Expenses -----------------
   async getExpenses(workspaceId: string): Promise<BuildingExpense[]> {
     const res = await apiClient.get<{ expenses: any[] }>(`/buildings/${workspaceId}/expenses`);
-    return requireArray<any>(res.expenses, 'building expenses').map((e: any) => ({
-      id: e.id,
-      title: e.title,
-      description: e.description,
-      amount: Number(e.amount),
-      category: e.category,
-      expenseDate: e.expenseDate ? new Date(e.expenseDate).toISOString().split('T')[0] : '',
-      status: e.status,
-      buildingId: e.buildingId,
-      contributionsCount: e.contributionsCount ?? null,
-      totalCollected: e.totalPaid == null ? null : Number(e.totalPaid),
-    }));
+    return requireArray<any>(res.expenses, 'building expenses').map((expense) => mapBuildingExpense(expense, workspaceId));
   },
 
   async createExpense(
@@ -159,8 +302,8 @@ export const buildingsService = {
       category: string;
       description?: string;
       expenseDate: string;
-      allocationMethod?: 'AREA_PRORATA' | 'EQUAL';
       dueDate?: string;
+      apartmentIds?: string[];
     }
   ): Promise<BuildingExpense> {
     const res = await apiClient.post<{ expense: any }>(`/buildings/${workspaceId}/expenses`, {
@@ -169,28 +312,21 @@ export const buildingsService = {
       category: payload.category,
       description: payload.description,
       expenseDate: payload.expenseDate,
-      ...(payload.allocationMethod ? { allocationMethod: payload.allocationMethod } : {}),
       ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
+      ...(payload.apartmentIds ? { apartmentIds: payload.apartmentIds } : {}),
     });
     const e = res.expense;
-    return {
-      id: e.id,
-      title: e.title,
-      description: e.description,
-      amount: Number(e.amount),
-      category: e.category,
-      expenseDate: e.expenseDate ? new Date(e.expenseDate).toISOString().split('T')[0] : payload.expenseDate,
-      status: e.status,
-      buildingId: e.buildingId,
-    };
+    const created = mapBuildingExpense(e, workspaceId);
+    return { ...created, expenseDate: created.expenseDate || payload.expenseDate };
   },
 
   async updateExpense(
     workspaceId: string,
     expenseId: string,
-    payload: { title?: string; description?: string; category?: string }
-  ): Promise<void> {
-    await apiClient.patch(`/buildings/${workspaceId}/expenses/${expenseId}`, payload);
+    payload: { title?: string; description?: string; category?: string; amount?: number; dueDate?: string }
+  ): Promise<BuildingExpense> {
+    const res = await apiClient.patch<{ expense: any }>(`/buildings/${workspaceId}/expenses/${expenseId}`, payload);
+    return mapBuildingExpense(res.expense, workspaceId);
   },
 
   async deleteExpense(workspaceId: string, expenseId: string): Promise<void> {
@@ -208,19 +344,18 @@ export const buildingsService = {
     const qs = params.toString() ? `?${params.toString()}` : '';
 
     const res = await apiClient.get<{ contributions: any[] }>(`/buildings/${workspaceId}/contributions${qs}`);
-    return requireArray<any>(res.contributions, 'building contributions').map((c: any) => ({
-      id: c.id,
-      unitNumber: c.apartment?.number ?? null,
-      ownerName: c.apartment?.ownerships?.[0]?.user?.fullName ?? null,
-      period: c.dueDate
-        ? new Date(c.dueDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-        : null,
-      totalDue: Number(c.amount),
-      status: c.status === 'PAID' ? 'RECORDED_PAID' : c.status,
-      recordedDate: c.payments?.[0]?.paymentDate
-        ? new Date(c.payments[0].paymentDate).toISOString().split('T')[0]
-        : undefined,
-    }));
+    return requireArray<any>(res.contributions, 'building contributions').map((contribution) => mapBuildingContribution(contribution));
+  },
+
+  async generateMonthlyDues(workspaceId: string, month: string): Promise<{
+    generated: boolean; extended?: boolean; reason?: string; apartmentCount?: number;
+    totalEligibleApartmentCount?: number; previouslyProcessedApartmentCount?: number; newlyProcessedApartmentCount?: number;
+  }> {
+    return apiClient.post(`/buildings/${workspaceId}/contributions/monthly-dues/generate?month=${encodeURIComponent(month)}`, {});
+  },
+
+  async generateMonthlyRent(workspaceId: string, month: string): Promise<{ generated: boolean; reason?: string; apartmentCount?: number }> {
+    return apiClient.post(`/buildings/${workspaceId}/contributions/monthly-rent/generate?month=${encodeURIComponent(month)}`, {});
   },
 
   async getPayments(workspaceId: string, contributionId?: string): Promise<BuildingPayment[]> {
@@ -235,6 +370,8 @@ export const buildingsService = {
       contributionId: p.contributionId,
       apartmentNumber: p.contribution?.apartment?.number,
       expenseTitle: p.contribution?.expense?.title,
+      category: p.contribution?.expense?.category ?? null,
+      payerName: p.recordedBy?.fullName ?? p.recordedBy?.email ?? null,
     }));
   },
 
@@ -252,10 +389,6 @@ export const buildingsService = {
     return res;
   },
 
-  async reversePayment(workspaceId: string, paymentId: string): Promise<void> {
-    await apiClient.delete(`/buildings/${workspaceId}/payments/${paymentId}`);
-  },
-
   async recordContributionPaid(workspaceId: string, contributionId: string): Promise<void> {
     throw new Error(`Recording a payment requires amount, date, and method from the user. Use recordPayment for contribution ${contributionId} in workspace ${workspaceId}.`);
   },
@@ -263,30 +396,19 @@ export const buildingsService = {
   // ----------------- Maintenance & Providers -----------------
   async getTickets(workspaceId: string): Promise<BuildingMaintenanceTicket[]> {
     const res = await apiClient.get<{ requests: any[] }>(`/buildings/${workspaceId}/maintenance-requests`);
-    return requireArray<any>(res.requests, 'building maintenance requests').map((r: any) => ({
-      id: r.id,
-      ticketNumber: r.ticketNumber ?? null,
-      title: r.title,
-      location: r.apartment?.number ? `Apartment ${r.apartment.number}` : null,
-      priority: r.priority?.toUpperCase() ?? null,
-      status: r.status,
-      assignedProviderName: r.interventions?.[0]?.serviceProvider?.companyName,
-      assignedProviderId: r.interventions?.[0]?.serviceProviderId,
-      createdAt: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : null,
-      estimatedCost: r.estimatedCost == null ? null : Number(r.estimatedCost),
-      description: r.description ?? '',
-    }));
+    return requireArray<any>(res.requests, 'building maintenance requests').map(mapMaintenanceTicket);
   },
 
   async createTicket(
     workspaceId: string,
-    payload: { title: string; description: string; priority: string; category: string; apartmentId?: string }
+    payload: { title: string; description: string; priority: string; category: string; apartmentId?: string; locationLabel?: string }
   ): Promise<BuildingMaintenanceTicket> {
     const cleanPayload: any = {
       title: payload.title,
       description: payload.description,
       priority: payload.priority,
       category: payload.category,
+      locationLabel: payload.locationLabel,
     };
     if (payload.apartmentId && payload.apartmentId.trim()) {
       cleanPayload.apartmentId = payload.apartmentId.trim();
@@ -294,37 +416,29 @@ export const buildingsService = {
     const res = await apiClient.post<{ request: any }>(`/buildings/${workspaceId}/maintenance-requests`, cleanPayload);
 
     const r = res.request;
-    return {
-      id: r.id,
-      ticketNumber: r.ticketNumber ?? null,
-      title: r.title,
-      location: r.apartment?.number ? `Apartment ${r.apartment.number}` : null,
-      priority: r.priority?.toUpperCase() ?? null,
-      status: r.status,
-      createdAt: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : null,
-      estimatedCost: r.estimatedCost == null ? null : Number(r.estimatedCost),
-      description: r.description ?? '',
-    };
+    return mapMaintenanceTicket(r);
   },
 
-  async updateTicketStatus(workspaceId: string, ticketId: string, status: string): Promise<void> {
+  async updateTicketStatus(workspaceId: string, ticketId: string, status: string): Promise<BuildingMaintenanceTicket> {
     let mappedStatus = status;
     if (status === 'DISPATCHED') mappedStatus = 'ACCEPTED';
     if (status === 'NEW') mappedStatus = 'PENDING';
-    await apiClient.patch(`/buildings/${workspaceId}/maintenance-requests/${ticketId}/review`, {
+    const res = await apiClient.patch<{ request: any }>(`/buildings/${workspaceId}/maintenance-requests/${ticketId}/review`, {
       status: mappedStatus,
     });
+    return mapMaintenanceTicket(res.request);
   },
 
   async reviewRequest(
     workspaceId: string,
     ticketId: string,
     payload: { status: 'ACCEPTED' | 'REJECTED' | string; notes?: string; rejectionReason?: string }
-  ): Promise<void> {
-    await apiClient.patch(`/buildings/${workspaceId}/maintenance-requests/${ticketId}/review`, {
+  ): Promise<BuildingMaintenanceTicket> {
+    const res = await apiClient.patch<{ request: any }>(`/buildings/${workspaceId}/maintenance-requests/${ticketId}/review`, {
       status: payload.status,
       notes: payload.notes || payload.rejectionReason,
     });
+    return mapMaintenanceTicket(res.request);
   },
 
   async getProviders(workspaceId: string): Promise<ServiceProvider[]> {
@@ -333,109 +447,63 @@ export const buildingsService = {
     return list.map((sp: any) => ({
       id: sp.id,
       name: sp.companyName ?? sp.displayName,
-      category: sp.category ?? sp.serviceCategories?.join(', ') ?? null,
+      category: sp.category ?? sp.serviceCategories?.join(', ') ?? sp.user?.providerProfile?.serviceCategories?.join(', ') ?? null,
       contactPerson: sp.contactName,
       phone: sp.phone,
       email: sp.email,
-      rating: sp.rating == null ? null : Number(sp.rating),
-      activeContracts: sp.activeContracts == null ? null : Number(sp.activeContracts),
+      rating: sp.averageRating == null ? null : Number(sp.averageRating),
+      activeContracts: Number(sp.completedInterventionsCount ?? 0),
       complianceVerified: typeof sp.complianceVerified === 'boolean' ? sp.complianceVerified : null,
       hourlyRate: sp.hourlyRate == null ? null : Number(sp.hourlyRate),
-      status: sp.status ?? null,
+      status: sp.accountActive && sp.profileActive ? 'AVAILABLE' : 'INACTIVE',
+      isApprovedForBuilding: sp.isApprovedForBuilding === true,
+      buildingAssignmentId: sp.buildingAssignmentId ?? null,
+      serviceCategories: Array.isArray(sp.serviceCategories) ? sp.serviceCategories : [],
+      accountActive: sp.accountActive === true,
+      profileActive: sp.profileActive === true,
+      completedInterventionsCount: Number(sp.completedInterventionsCount ?? 0),
+      completedInterventions: Array.isArray(sp.completedInterventions) ? sp.completedInterventions : [],
+      averageRating: sp.averageRating == null ? null : Number(sp.averageRating),
+      reviewCount: Number(sp.reviewCount ?? 0),
+      reviews: Array.isArray(sp.reviews) ? sp.reviews : [],
+      providerReviewsAvailable: sp.providerReviewsAvailable === true,
     }));
-  },
-
-  async createServiceProvider(
-    workspaceId: string,
-    dto: { companyName: string; contactName: string; phone: string; email: string; category?: string }
-  ): Promise<any> {
-    const res = await apiClient.post<{ serviceProvider: any }>(`/buildings/${workspaceId}/service-providers`, dto);
-    return res.serviceProvider;
-  },
-
-  async updateServiceProvider(
-    workspaceId: string,
-    providerId: string,
-    dto: Partial<{ companyName: string; contactName: string; phone: string; email: string; category?: string }>
-  ): Promise<any> {
-    const res = await apiClient.patch<{ serviceProvider: any }>(`/buildings/${workspaceId}/service-providers/${providerId}`, dto);
-    return res.serviceProvider;
-  },
-
-  async deleteServiceProvider(
-    workspaceId: string,
-    providerId: string
-  ): Promise<void> {
-    await apiClient.delete(`/buildings/${workspaceId}/service-providers/${providerId}`);
   },
 
   // ----------------- Interventions -----------------
   async getInterventions(workspaceId: string): Promise<Intervention[]> {
     const res = await apiClient.get<{ interventions: any[] }>(`/buildings/${workspaceId}/interventions`);
-    return requireArray<any>(res.interventions, 'building interventions').map((i: any) => ({
-      id: i.id,
-      instructions: i.instructions,
-      plannedDate: i.plannedDate ? new Date(i.plannedDate).toISOString().split('T')[0] : undefined,
-      status: i.status,
-      progress: i.progress ?? null,
-      completedAt: i.completedAt,
-      maintenanceRequestId: i.maintenanceRequestId,
-      serviceProviderId: i.serviceProviderId,
-      serviceProvider: i.serviceProvider
-        ? {
-          id: i.serviceProvider.id,
-          name: i.serviceProvider.companyName,
-          category: i.serviceProvider.category ?? null,
-          contactPerson: i.serviceProvider.contactName,
-          phone: i.serviceProvider.phone,
-          email: i.serviceProvider.email,
-          rating: i.serviceProvider.rating == null ? null : Number(i.serviceProvider.rating),
-          activeContracts: i.serviceProvider.activeContracts == null ? null : Number(i.serviceProvider.activeContracts),
-          complianceVerified: typeof i.serviceProvider.complianceVerified === 'boolean' ? i.serviceProvider.complianceVerified : null,
-          hourlyRate: i.serviceProvider.hourlyRate == null ? null : Number(i.serviceProvider.hourlyRate),
-          status: i.serviceProvider.status ?? null,
-        }
-        : undefined,
-      maintenanceRequest: i.maintenanceRequest
-        ? {
-          id: i.maintenanceRequest.id,
-          ticketNumber: i.maintenanceRequest.ticketNumber ?? null,
-          title: i.maintenanceRequest.title,
-          location: i.maintenanceRequest.apartment?.number
-            ? `Apartment ${i.maintenanceRequest.apartment.number}`
-            : null,
-          priority: i.maintenanceRequest.priority?.toUpperCase() ?? null,
-          status: i.maintenanceRequest.status as any,
-          createdAt: i.maintenanceRequest.createdAt
-            ? new Date(i.maintenanceRequest.createdAt).toISOString().split('T')[0]
-            : null,
-          estimatedCost: i.maintenanceRequest.estimatedCost == null ? null : Number(i.maintenanceRequest.estimatedCost),
-          description: i.maintenanceRequest.description ?? '',
-        }
-        : undefined,
-    }));
+    return requireArray<any>(res.interventions, 'building interventions').map(mapBuildingIntervention);
   },
 
   async createIntervention(
     workspaceId: string,
     payload: { maintenanceRequestId: string; serviceProviderId: string; instructions: string; plannedDate?: string }
-  ): Promise<any> {
-    const res = await apiClient.post(`/buildings/${workspaceId}/interventions`, payload);
-    return res;
+  ): Promise<Intervention> {
+    const res = await apiClient.post<{ intervention: any }>(`/buildings/${workspaceId}/interventions`, payload);
+    return mapBuildingIntervention(res.intervention);
   },
 
   async updateIntervention(
     workspaceId: string,
     interventionId: string,
     payload: { status?: string; progress?: number; instructions?: string }
-  ): Promise<any> {
-    const res = await apiClient.patch(`/buildings/${workspaceId}/interventions/${interventionId}`, payload);
-    return res;
+  ): Promise<Intervention> {
+    const res = await apiClient.patch<{ intervention: any }>(`/buildings/${workspaceId}/interventions/${interventionId}`, payload);
+    return mapBuildingIntervention(res.intervention);
+  },
+
+  async rateIntervention(workspaceId: string, interventionId: string, payload: { rating: number; review?: string }): Promise<any> {
+    const res = await apiClient.post<{ review: any }>(`/buildings/${workspaceId}/interventions/${interventionId}/rating`, payload);
+    if (!res.review?.id) throw new Error('The server did not return the saved provider review.');
+    return res.review;
   },
 
   // ----------------- Documents -----------------
-  async getDocuments(workspaceId: string): Promise<BuildingDocument[]> {
-    const res = await apiClient.get<{ documents: any[] }>(`/buildings/${workspaceId}/documents`);
+  async getDocuments(workspaceId: string, options: { archived?: boolean } = {}): Promise<BuildingDocument[]> {
+    const res = await apiClient.get<{ documents: any[] }>(`/buildings/${workspaceId}/documents`, {
+      params: options.archived === undefined ? undefined : { archived: String(options.archived) },
+    });
     return requireArray<any>(res.documents, 'building documents').map((d: any) => this._mapDocument(d));
   },
 
@@ -444,54 +512,60 @@ export const buildingsService = {
     if (typeof d.id !== 'string' || typeof name !== 'string' || !name.trim()) {
       throw new Error('The documents response contains an invalid document record.');
     }
-    const ext = name.split('.').pop()?.toLowerCase();
     return {
       id: d.id,
       name,
-      category: d.category ?? null,
+      category: d.category ?? 'GENERAL',
       uploadDate: d.uploadedAt ? new Date(d.uploadedAt).toISOString().split('T')[0] : null,
-      fileSize: d.fileSize ?? null,
-      fileType: ext === 'docx' ? 'DOCX' : ext === 'xlsx' ? 'XLSX' : ext === 'pdf' ? 'PDF' : null,
+      documentDate: d.documentDate ? new Date(d.documentDate).toISOString().split('T')[0] : null,
+      fileSize: typeof d.fileSizeBytes === 'number' ? `${(d.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB` : null,
+      fileSizeBytes: typeof d.fileSizeBytes === 'number' ? d.fileSizeBytes : null,
+      fileType: typeof d.fileType === 'string' ? d.fileType.toUpperCase() : null,
       uploadedBy: d.uploader?.fullName ?? null,
-      accessLevel: d.accessLevel ?? null,
-      fileUrl: d.fileUrl,
+      accessLevel: d.accessLevel ?? 'ALL_RESIDENTS',
+      description: d.description ?? null,
+      fileAvailable: d.fileAvailable === true,
+      archivedAt: d.archivedAt ? new Date(d.archivedAt).toISOString() : null,
     };
   },
 
   /**
    * Upload a real file via multipart/form-data to the backend upload endpoint.
-   * Falls back to metadata-only creation if no file is provided.
    */
   async uploadDocumentFile(
     workspaceId: string,
-    payload: { file?: File; name: string; category: string }
+    payload: { file: File; name: string; category: string; description?: string; documentDate?: string; accessLevel: string }
   ): Promise<BuildingDocument> {
-    if (payload.file) {
-      const formData = new FormData();
-      formData.append('file', payload.file);
-      formData.append('name', payload.name);
-      formData.append('category', payload.category);
-
-      const res = await apiClient.post<{ document: any }>(
-        `/buildings/${workspaceId}/documents/upload`,
-        formData,
-      );
-      return this._mapDocument(res.document);
-    }
-
-    throw new Error('A file is required. Document metadata cannot be submitted as a placeholder.');
+    const formData = new FormData();
+    formData.append('file', payload.file);
+    formData.append('name', payload.name);
+    formData.append('category', payload.category);
+    formData.append('accessLevel', payload.accessLevel);
+    if (payload.description) formData.append('description', payload.description);
+    if (payload.documentDate) formData.append('documentDate', payload.documentDate);
+    const res = await apiClient.post<{ document: any }>(`/buildings/${workspaceId}/documents/upload`, formData);
+    return this._mapDocument(res.document);
   },
 
-  /** @deprecated Use uploadDocumentFile instead */
-  async uploadDocument(
-    workspaceId: string,
-    payload: { name: string; fileUrl: string; category: string; description?: string }
-  ): Promise<BuildingDocument> {
-    const res = await apiClient.post<{ document: any }>(`/buildings/${workspaceId}/documents`, {
-      name: payload.name,
-      fileUrl: payload.fileUrl,
-      category: payload.category,
-    });
+  async replaceDocumentFile(workspaceId: string, documentId: string, file: File): Promise<BuildingDocument> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiClient.post<{ document: any }>(`/buildings/${workspaceId}/documents/${documentId}/replace`, formData);
+    return this._mapDocument(res.document);
+  },
+
+  async updateDocument(workspaceId: string, documentId: string, payload: Partial<Pick<BuildingDocument, 'name' | 'category' | 'description' | 'documentDate' | 'accessLevel'>>): Promise<BuildingDocument> {
+    const res = await apiClient.patch<{ document: any }>(`/buildings/${workspaceId}/documents/${documentId}`, payload);
+    return this._mapDocument(res.document);
+  },
+
+  async archiveDocument(workspaceId: string, documentId: string): Promise<BuildingDocument> {
+    const res = await apiClient.patch<{ document: any }>(`/buildings/${workspaceId}/documents/${documentId}/archive`, {});
+    return this._mapDocument(res.document);
+  },
+
+  async restoreDocument(workspaceId: string, documentId: string): Promise<BuildingDocument> {
+    const res = await apiClient.patch<{ document: any }>(`/buildings/${workspaceId}/documents/${documentId}/restore`, {});
     return this._mapDocument(res.document);
   },
 
@@ -499,26 +573,33 @@ export const buildingsService = {
     await apiClient.delete(`/buildings/${workspaceId}/documents/${documentId}`);
   },
 
-  getDocumentDownloadUrl(workspaceId: string, documentId: string): string {
-    const baseUrl = import.meta.env.VITE_API_URL || '/api';
-    const cleanBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-    return `${cleanBase}/buildings/${workspaceId}/documents/${documentId}/download`;
+  async getDocumentFile(workspaceId: string, documentId: string, inline = false): Promise<Blob> {
+    return apiClient.getBlob(`/buildings/${workspaceId}/documents/${documentId}/download`, {
+      disposition: inline ? 'inline' : 'attachment',
+    });
   },
 
   // ----------------- Announcements -----------------
-  async getAnnouncements(workspaceId: string): Promise<Announcement[]> {
-    const res = await apiClient.get<{ announcements: any[] }>(`/buildings/${workspaceId}/announcements`);
+  async getAnnouncements(workspaceId: string, archived = false): Promise<Announcement[]> {
+    const res = await apiClient.get<{ announcements: any[] }>(`/buildings/${workspaceId}/announcements${archived ? '?archived=true' : ''}`);
     return requireArray<any>(res.announcements, 'building announcements').map((a: any) => ({
       id: a.id,
       title: a.title,
       category: a.category ?? null,
+      targetAudience: a.targetAudience ?? 'ALL_RESIDENTS',
       author: a.creator?.fullName ?? null,
       authorRole: a.creator?.role ?? null,
       date: a.publishedAt ? new Date(a.publishedAt).toISOString().split('T')[0] : null,
       content: a.content,
       pinned: a.isPinned ?? null,
-      acknowledgedCount: Array.isArray(a.acknowledgements) ? a.acknowledgements.length : null,
-      totalRecipients: typeof a.totalRecipients === 'number' ? a.totalRecipients : null,
+      acknowledgedCount: typeof a.acknowledgedCount === 'number' ? a.acknowledgedCount : (Array.isArray(a.acknowledgements) ? a.acknowledgements.length : null),
+      totalRecipients: typeof a.eligibleResidentCount === 'number' ? a.eligibleResidentCount : (typeof a.totalRecipients === 'number' ? a.totalRecipients : null),
+      eligibleResidentCount: typeof a.eligibleResidentCount === 'number' ? a.eligibleResidentCount : undefined,
+      unacknowledgedCount: typeof a.unacknowledgedCount === 'number' ? a.unacknowledgedCount : undefined,
+      acknowledgedResidents: Array.isArray(a.acknowledgedResidents) ? a.acknowledgedResidents : undefined,
+      unacknowledgedResidents: Array.isArray(a.unacknowledgedResidents) ? a.unacknowledgedResidents : undefined,
+      isAcknowledged: a.isAcknowledged === true,
+      archivedAt: a.archivedAt ?? null,
     }));
   },
 
@@ -537,13 +618,20 @@ export const buildingsService = {
       id: a.id,
       title: a.title,
       category: a.category ?? null,
+      targetAudience: a.targetAudience ?? 'ALL_RESIDENTS',
       author: a.creator?.fullName ?? null,
       authorRole: a.creator?.role ?? null,
       date: a.publishedAt ? new Date(a.publishedAt).toISOString().split('T')[0] : null,
       content: a.content,
       pinned: a.isPinned ?? null,
-      acknowledgedCount: Array.isArray(a.acknowledgements) ? a.acknowledgements.length : null,
-      totalRecipients: typeof a.totalRecipients === 'number' ? a.totalRecipients : null,
+      acknowledgedCount: typeof a.acknowledgedCount === 'number' ? a.acknowledgedCount : (Array.isArray(a.acknowledgements) ? a.acknowledgements.length : null),
+      totalRecipients: typeof a.eligibleResidentCount === 'number' ? a.eligibleResidentCount : (typeof a.totalRecipients === 'number' ? a.totalRecipients : null),
+      eligibleResidentCount: typeof a.eligibleResidentCount === 'number' ? a.eligibleResidentCount : undefined,
+      unacknowledgedCount: typeof a.unacknowledgedCount === 'number' ? a.unacknowledgedCount : undefined,
+      acknowledgedResidents: Array.isArray(a.acknowledgedResidents) ? a.acknowledgedResidents : undefined,
+      unacknowledgedResidents: Array.isArray(a.unacknowledgedResidents) ? a.unacknowledgedResidents : undefined,
+      isAcknowledged: a.isAcknowledged === true,
+      archivedAt: a.archivedAt ?? null,
     };
   },
 
@@ -565,8 +653,20 @@ export const buildingsService = {
     await apiClient.patch(`/buildings/${workspaceId}/announcements/${announcementId}`, cleanPayload);
   },
 
+  async acknowledgeAnnouncement(workspaceId: string, announcementId: string): Promise<void> {
+    await apiClient.post(`/buildings/${workspaceId}/announcements/${announcementId}/acknowledge`, {});
+  },
+
   async deleteAnnouncement(workspaceId: string, announcementId: string): Promise<void> {
     await apiClient.delete(`/buildings/${workspaceId}/announcements/${announcementId}`);
+  },
+
+  async archiveAnnouncement(workspaceId: string, announcementId: string): Promise<void> {
+    await apiClient.patch(`/buildings/${workspaceId}/announcements/${announcementId}/archive`, {});
+  },
+
+  async restoreAnnouncement(workspaceId: string, announcementId: string): Promise<void> {
+    await apiClient.patch(`/buildings/${workspaceId}/announcements/${announcementId}/restore`, {});
   },
 
   // ----------------- Meetings & Voting -----------------
@@ -582,25 +682,31 @@ export const buildingsService = {
       return {
         id: m.id,
         title: m.title,
-        date: m.meetingDate ? new Date(m.meetingDate).toISOString().split('T')[0] : '',
+        date: m.meetingDate ? (() => {
+          const meetingDate = new Date(m.meetingDate);
+          return Number.isNaN(meetingDate.getTime()) ? '' : `${meetingDate.getFullYear()}-${String(meetingDate.getMonth() + 1).padStart(2, '0')}-${String(meetingDate.getDate()).padStart(2, '0')}`;
+        })() : '',
+        meetingDateTime: m.meetingDate ?? null,
+        time: m.meetingDate ? new Date(m.meetingDate).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : null,
+        description: m.description ?? null,
         location: m.location ?? null,
         type: m.type ?? null,
         status: status as any,
         quorumAchieved: m.quorumAchieved ?? null,
         quorumPercentage: m.quorumPercentage ?? null,
         agendaItems: (m.votes || []).map((v: any) => {
-          const userVote = currentUserId
-            ? (v.responses || []).find((r: any) => r.userId === currentUserId)?.choice
-            : undefined;
-
+          const isFinalized = ['CLOSED', 'FINALIZED'].includes((v.status ?? '').toUpperCase());
           return {
             id: v.id,
             topic: v.title,
-            requiresVote: v.requiresVote === true,
-            userVote,
-            votesFor: (v.responses || []).filter((r: any) => r.choice === 'FOR').length,
-            votesAgainst: (v.responses || []).filter((r: any) => r.choice === 'AGAINST').length,
-            votesAbstain: (v.responses || []).filter((r: any) => r.choice === 'ABSTAIN').length,
+            requiresVote: true,
+            voteStatus: v.status,
+            startDate: v.startDate,
+            endDate: v.endDate,
+            userVote: v.userVote === 'FOR' || v.userVote === 'AGAINST' || v.userVote === 'ABSTAIN' ? v.userVote : null,
+            votesFor: isFinalized ? (v.responses || []).filter((r: any) => r.choice === 'FOR').length : 0,
+            votesAgainst: isFinalized ? (v.responses || []).filter((r: any) => r.choice === 'AGAINST').length : 0,
+            votesAbstain: isFinalized ? (v.responses || []).filter((r: any) => r.choice === 'ABSTAIN').length : 0,
           };
         }),
       };
@@ -637,6 +743,15 @@ export const buildingsService = {
     return res.vote;
   },
 
+  async updateVote(
+    workspaceId: string,
+    voteId: string,
+    dto: { status?: 'SCHEDULED' | 'OPEN' | 'CLOSED'; title?: string; description?: string; startDate?: string; endDate?: string }
+  ): Promise<any> {
+    const res = await apiClient.patch<{ vote: any }>(`/buildings/${workspaceId}/votes/${voteId}`, dto);
+    return res.vote;
+  },
+
   async castVote(workspaceId: string, voteId: string, choice: 'FOR' | 'AGAINST' | 'ABSTAIN'): Promise<void> {
     await apiClient.post(`/buildings/${workspaceId}/votes/${voteId}/respond`, {
       choice,
@@ -647,8 +762,16 @@ export const buildingsService = {
     return apiClient.get(`/buildings/${workspaceId}/votes/${voteId}/results`);
   },
 
-  async getFinancialReport(workspaceId: string): Promise<any> {
-    const res = await apiClient.get<{ report: any }>(`/buildings/${workspaceId}/reports/financial`);
+  async getVoteParticipation(workspaceId: string, voteId: string): Promise<import('../types').VoteParticipation> {
+    return apiClient.get(`/buildings/${workspaceId}/votes/${voteId}/participation`);
+  },
+
+  async getFinancialReport(workspaceId: string, filters?: { startDate?: string; endDate?: string }): Promise<any> {
+    const query = new URLSearchParams();
+    if (filters?.startDate) query.set('startDate', filters.startDate);
+    if (filters?.endDate) query.set('endDate', filters.endDate);
+    const suffix = query.size ? `?${query.toString()}` : '';
+    const res = await apiClient.get<{ report: any }>(`/buildings/${workspaceId}/reports/financial${suffix}`);
     return res.report;
   },
 };

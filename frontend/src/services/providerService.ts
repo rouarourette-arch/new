@@ -58,7 +58,8 @@ export interface ProviderIntervention {
   status: string;
   progress: number | null;
   completedAt: string | null;
-  maintenanceRequest: { id: string; title: string; description: string; category: string; priority: string; status: string };
+  history?: Array<{ id: string; action: string; createdAt: string; user?: { id: string; fullName: string } }>;
+  maintenanceRequest: { id: string; title: string; description: string; category: string; priority: string; status: string; locationLabel?: string | null; apartment?: { number: string } | null };
 }
 
 export interface ProviderInterventionUpdate {
@@ -69,6 +70,21 @@ export interface ProviderInterventionUpdate {
   status: string;
   progress: number | null;
   completedAt: string | null;
+}
+
+export interface ProviderLivingRequest {
+  id: string; title: string; description: string; category: string; urgency: string; room: string;
+  status: string; resolvedAt: string | null; createdAt: string;
+}
+
+export interface ProviderReceivedRating {
+  id: string;
+  rating: number;
+  review: string | null;
+  createdAt: string;
+  author: { id: string; fullName: string };
+  building: { id: string; name: string };
+  intervention: { id: string; maintenanceRequest: { id: string; title: string } };
 }
 
 type RecordValue = Record<string, unknown>;
@@ -161,6 +177,21 @@ export const providerService = {
     return mapProfile(response.profile);
   },
 
+  async getMyRatings(): Promise<ProviderReceivedRating[]> {
+    const response = await apiClient.get<{ ratings: unknown[] }>('/providers/ratings');
+    if (!Array.isArray(response?.ratings)) throw new Error('Invalid provider rating history response from server.');
+    return response.ratings.map((value) => {
+      if (!isRecord(value) || !isRecord(value.author) || !isRecord(value.building) || !isRecord(value.intervention) || !isRecord(value.intervention.maintenanceRequest) || typeof value.rating !== 'number') throw new Error('Invalid provider rating history response from server.');
+      return {
+        id: requiredString(value, 'id'), rating: value.rating, review: typeof value.review === 'string' ? value.review : null,
+        createdAt: requiredString(value, 'createdAt'),
+        author: { id: requiredString(value.author, 'id'), fullName: requiredString(value.author, 'fullName') },
+        building: { id: requiredString(value.building, 'id'), name: requiredString(value.building, 'name') },
+        intervention: { id: requiredString(value.intervention, 'id'), maintenanceRequest: { id: requiredString(value.intervention.maintenanceRequest, 'id'), title: requiredString(value.intervention.maintenanceRequest, 'title') } },
+      };
+    });
+  },
+
   async createProfile(input: ProviderProfileInput): Promise<ProviderProfile> {
     const response = await apiClient.post<{ profile: unknown }>('/providers/profile', input);
     const profile = mapProfile(response?.profile);
@@ -234,6 +265,10 @@ export const providerService = {
           category: requiredString(request, 'category', 'maintenance category'),
           priority: requiredString(request, 'priority', 'maintenance priority'),
           status: requiredString(request, 'status', 'maintenance request status'),
+          locationLabel: typeof request.locationLabel === 'string' ? request.locationLabel : null,
+          apartment: isRecord(request.apartment) && typeof request.apartment.number === 'string'
+            ? { number: request.apartment.number }
+            : null,
         },
       };
     });
@@ -254,8 +289,28 @@ export const providerService = {
     };
   },
 
-  async listWorkspaceRequests(workspaceId: string): Promise<ProviderAssignment[]> {
-    const response = await apiClient.get<{ assignments: unknown[] }>(`/providers/workspaces/${encodeURIComponent(workspaceId)}/assignments`);
+  async getLivingRequests(assignmentId: string): Promise<ProviderLivingRequest[]> {
+    const response = await apiClient.get<{ requests: unknown[] }>(`/providers/assignments/${encodeURIComponent(assignmentId)}/household-requests`);
+    if (!Array.isArray(response?.requests)) throw new Error('Invalid assigned household request response from server.');
+    return response.requests.map((value) => {
+      if (!isRecord(value)) throw new Error('Invalid assigned household request response from server.');
+      return {
+        id: requiredString(value, 'id'), title: requiredString(value, 'title'),
+        description: requiredString(value, 'description'), category: requiredString(value, 'category'),
+        urgency: requiredString(value, 'urgency'), room: requiredString(value, 'room'),
+        status: requiredString(value, 'status'), resolvedAt: typeof value.resolvedAt === 'string' ? value.resolvedAt : null,
+        createdAt: requiredString(value, 'createdAt'),
+      };
+    });
+  },
+
+  async updateLivingRequest(assignmentId: string, requestId: string, status: 'IN_PROGRESS' | 'RESOLVED'): Promise<void> {
+    await apiClient.patch(`/providers/assignments/${encodeURIComponent(assignmentId)}/household-requests/${encodeURIComponent(requestId)}`, { status });
+  },
+
+  async listWorkspaceRequests(workspaceId: string, status?: 'PENDING' | 'APPROVED'): Promise<ProviderAssignment[]> {
+    const query = status ? `?status=${status}` : '';
+    const response = await apiClient.get<{ assignments: unknown[] }>(`/providers/workspaces/${encodeURIComponent(workspaceId)}/assignments${query}`);
     if (!Array.isArray(response?.assignments)) throw new Error('Invalid provider assignment review response from server.');
     return response.assignments.map(mapAssignment);
   },

@@ -37,7 +37,8 @@ export class WorkspaceGuard implements CanActivate {
 
     const normalizedWorkspaceId = workspaceId.trim();
 
-    // Platform Admins can bypass membership checks.
+    // Platform Admins can manage platform workspaces, but private households
+    // still require an active household membership.
     if (user.isPlatformAdmin) {
       const workspace = await this.prisma.workspace.findUnique({
         where: { id: normalizedWorkspaceId },
@@ -51,13 +52,15 @@ export class WorkspaceGuard implements CanActivate {
         throw new NotFoundException('Workspace not found');
       }
 
-      request.workspace = workspace;
-      request.membership = null;
-      request.workspaceMembership = null;
-      request.workspaceRole = 'PLATFORM_ADMIN';
-      request.workspacePermissions = ['*'];
+      if (!workspace.household) {
+        request.workspace = workspace;
+        request.membership = null;
+        request.workspaceMembership = null;
+        request.workspaceRole = 'PLATFORM_ADMIN';
+        request.workspacePermissions = ['*'];
 
-      return true;
+        return true;
+      }
     }
 
     // Regular users must have an ACTIVE membership.

@@ -41,6 +41,10 @@ export const LivingAmenitiesPage: React.FC = () => {
     currentUser,
   } = useData();
 
+  const isOwner = activeWorkspace.role === 'WORKSPACE_OWNER';
+  const canUseFacilities = isOwner || activeWorkspace.role === 'ROOMMATE';
+  const reservableFacilities = facilities.filter((facility) => facility.isActive !== false && (facility.status || 'AVAILABLE').toUpperCase() === 'AVAILABLE');
+
   const [activeTab, setActiveTab] = useState<'FACILITIES' | 'RESERVATIONS'>('FACILITIES');
 
   // Facility Modals
@@ -191,7 +195,7 @@ export const LivingAmenitiesPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {activeTab === 'FACILITIES' ? (
+          {activeTab === 'FACILITIES' && isOwner ? (
             <Button
               variant="primary"
               icon={<Plus className="w-4 h-4" />}
@@ -199,19 +203,19 @@ export const LivingAmenitiesPage: React.FC = () => {
             >
               Add Shared Facility
             </Button>
-          ) : (
+          ) : activeTab === 'RESERVATIONS' && canUseFacilities && reservableFacilities.length > 0 ? (
             <Button
               variant="primary"
               icon={<CalendarDays className="w-4 h-4" />}
               onClick={() => {
                 setReservationError(null);
-                setResFacilityId(facilities[0]?.id || '');
+                setResFacilityId(reservableFacilities[0]?.id || '');
                 setIsReservationModalOpen(true);
               }}
             >
               Book Time Slot
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -261,20 +265,20 @@ export const LivingAmenitiesPage: React.FC = () => {
                       <Badge variant="success" size="sm" dot>
                         {fac.status}
                       </Badge>
-                      <button
+                      {isOwner && <button
                         onClick={() => handleOpenEditFacility(fac)}
                         className="p-1 rounded text-[#78847C] hover:text-[#202B25]"
                         title="Edit facility"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
+                      </button>}
+                      {isOwner && <button
                         onClick={() => handleDeleteFacility(fac.id)}
                         className="p-1 rounded text-rose-500 hover:text-rose-700"
                         title="Delete facility"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
 
@@ -296,7 +300,7 @@ export const LivingAmenitiesPage: React.FC = () => {
 
                 <div className="pt-3 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center justify-between text-xs text-[#78847C] dark:text-[#B1BDB4]">
                   <div className="flex items-center gap-2">
-                    <button
+                    {canUseFacilities && <button
                       onClick={() => {
                         setSelectedFacilityForInspection(fac.id);
                         setIsInspectionModalOpen(true);
@@ -305,9 +309,9 @@ export const LivingAmenitiesPage: React.FC = () => {
                     >
                       <ClipboardCheck className="w-3.5 h-3.5" />
                       Log Inspection
-                    </button>
+                    </button>}
                     <span className="text-[#E3EAE4] dark:text-[#354A3D]">|</span>
-                    <button
+                    {canUseFacilities && <button
                       onClick={() => {
                         setSelectedFacilityForIssue(fac.id);
                         setIsIssueModalOpen(true);
@@ -316,9 +320,9 @@ export const LivingAmenitiesPage: React.FC = () => {
                     >
                       <AlertTriangle className="w-3.5 h-3.5" />
                       Report Problem
-                    </button>
+                    </button>}
                   </div>
-                  <Button
+                  {canUseFacilities && fac.isActive !== false && (fac.status || 'AVAILABLE').toUpperCase() === 'AVAILABLE' && <Button
                     variant="ghost"
                     size="sm"
                     icon={<CalendarDays className="w-3.5 h-3.5" />}
@@ -329,7 +333,7 @@ export const LivingAmenitiesPage: React.FC = () => {
                     }}
                   >
                     Reserve
-                  </Button>
+                  </Button>}
                 </div>
               </Card>
             ))}
@@ -343,22 +347,22 @@ export const LivingAmenitiesPage: React.FC = () => {
           {reservations.length === 0 ? (
             <Card className="text-center py-12 space-y-3">
               <CalendarDays className="w-10 h-10 mx-auto text-[#78847C] dark:text-[#B1BDB4] opacity-50" />
-              <h3 className="text-base font-semibold text-[#202B25] dark:text-[#F1F4F0]">No active reservations</h3>
+              <h3 className="text-base font-semibold text-[#202B25] dark:text-[#F1F4F0]">No reservations yet</h3>
               <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] max-w-sm mx-auto">
                 Reserve shared spaces such as the kitchen for group dinner prep or laundry slots to avoid roommate overlap.
               </p>
-              <Button
+              {canUseFacilities && reservableFacilities.length > 0 && <Button
                 variant="primary"
                 size="sm"
                 icon={<CalendarDays className="w-4 h-4" />}
                 onClick={() => {
                   setReservationError(null);
-                  setResFacilityId(facilities[0]?.id || '');
+                  setResFacilityId(reservableFacilities[0]?.id || '');
                   setIsReservationModalOpen(true);
                 }}
               >
                 Book First Time Slot
-              </Button>
+              </Button>}
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -380,7 +384,7 @@ export const LivingAmenitiesPage: React.FC = () => {
                           <Badge variant={isConfirmed ? 'success' : 'neutral'} size="sm" dot>
                             {res.status}
                           </Badge>
-                          {isConfirmed && (
+                          {isConfirmed && (isOwner || res.reserver?.id === currentUser?.id) && (
                             <button
                               onClick={() => handleCancelReservation(res.facilityId, res.id)}
                               className="p-1 rounded text-rose-500 hover:text-rose-700"
@@ -517,7 +521,7 @@ export const LivingAmenitiesPage: React.FC = () => {
             onChange={(e) => setResFacilityId(e.target.value)}
             required
           >
-            {facilities.map((fac) => (
+            {reservableFacilities.map((fac) => (
               <option key={fac.id} value={fac.id}>
                 {fac.name} ({fac.location})
               </option>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Users,
   UserPlus,
@@ -18,11 +18,125 @@ import { Modal } from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { WorkspaceMember, UserRole } from '../../types';
+import { getDefaultMemberAvatar, getMemberAvatarSource } from '../../services/memberAvatar';
+
+const getMemberNameParts = (member: WorkspaceMember) => {
+  const name = (member.name ?? '').trim().split(/\s+/).filter(Boolean);
+  return {
+    firstName: member.firstName?.trim() || name[0] || '',
+    lastName: member.lastName?.trim() || name.slice(1).join(' '),
+  };
+};
+
+const getMemberDisplayName = (member: WorkspaceMember) => {
+  const { firstName, lastName } = getMemberNameParts(member);
+  return [firstName, lastName].filter(Boolean).join(' ') || member.name?.trim() || member.email;
+};
+
+const MemberAvatar: React.FC<{ member: WorkspaceMember; large?: boolean }> = ({ member, large = false }) => {
+  const sizeClass = large ? 'h-16 w-16 rounded-2xl text-lg' : 'h-14 w-14 rounded-2xl text-base';
+  const avatarUrl = getMemberAvatarSource(member);
+  const defaultAvatarUrl = getDefaultMemberAvatar(member.userId || member.id || member.email);
+  return (
+    <div className={`relative shrink-0 ${sizeClass}`}>
+      <img
+        src={avatarUrl}
+        alt={`${getMemberDisplayName(member)} profile avatar`}
+        onError={(event) => {
+          const image = event.currentTarget;
+          if (image.dataset.defaultAvatar !== 'true') {
+            image.dataset.defaultAvatar = 'true';
+            image.src = defaultAvatarUrl;
+          } else {
+            image.style.visibility = 'hidden';
+          }
+        }}
+        className={`relative object-cover border-2 border-[#E7EFE8] shadow-sm dark:border-[#354A3D] ${sizeClass}`}
+      />
+    </div>
+  );
+};
+
+export const MemberProfileModal: React.FC<{
+  member: WorkspaceMember;
+  workspaceName?: string;
+  onClose: () => void;
+}> = ({ member, workspaceName, onClose }) => {
+  const nameParts = getMemberNameParts(member);
+  const emergencyContact = member.emergencyContact;
+  const emergencyName = emergencyContact?.name?.trim();
+  const emergencyPhone = emergencyContact?.phone?.trim();
+  const emergencyRelation = emergencyContact?.relation?.trim();
+  const hasEmergencyContact = Boolean(emergencyName || emergencyPhone || emergencyRelation);
+
+  return (
+    <Modal
+      isOpen={true}
+      onClose={onClose}
+      title={getMemberDisplayName(member)}
+      description={`Roommate Profile${workspaceName ? ` in ${workspaceName}` : ''}`}
+    >
+      <div className="space-y-4">
+        <div className="flex items-center gap-4">
+          <MemberAvatar member={member} large />
+          <div className="min-w-0 space-y-1">
+            <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
+              {getMemberDisplayName(member)}
+            </h3>
+            <p className="break-all text-xs text-[#78847C] dark:text-[#B1BDB4]">Email: {member.email}</p>
+            {member.phone?.trim() && <p className="text-xs text-[#78847C]">Phone: {member.phone.trim()}</p>}
+            <Badge variant="primary" size="sm">{member.role.replace('_', ' ')}</Badge>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 border-t border-[#E3EAE4] pt-3 text-xs dark:border-[#354A3D]">
+          <div className="rounded-xl bg-[#F3F5F2] p-3 dark:bg-[#1D2A23]">
+            <span className="text-[#78847C] dark:text-[#B1BDB4]">First Name</span>
+            <p className="mt-0.5 text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">{nameParts.firstName || '—'}</p>
+          </div>
+          <div className="rounded-xl bg-[#F3F5F2] p-3 dark:bg-[#1D2A23]">
+            <span className="text-[#78847C] dark:text-[#B1BDB4]">Last Name</span>
+            <p className="mt-0.5 text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">{nameParts.lastName || '—'}</p>
+          </div>
+          <div className="rounded-xl bg-[#F3F5F2] p-3 dark:bg-[#1D2A23]">
+            <span className="text-[#78847C] dark:text-[#B1BDB4]">Assigned Quarters</span>
+            <p className="mt-0.5 text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">{member.unitOrRoom || '—'}</p>
+          </div>
+          <div className="rounded-xl bg-[#F3F5F2] p-3 dark:bg-[#1D2A23]">
+            <span className="text-[#78847C] dark:text-[#B1BDB4]">Tenancy Status</span>
+            <p className="mt-0.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+              {member.status === 'ACTIVE' ? 'Active workspace membership' : member.status.replace('_', ' ')}
+            </p>
+          </div>
+        </div>
+
+        {hasEmergencyContact && (
+          <section aria-label="Emergency Contact" className="space-y-2 rounded-xl border border-[#E3EAE4] p-3 dark:border-[#354A3D]">
+            <h4 className="text-sm font-bold text-[#202B25] dark:text-[#F1F4F0]">Emergency Contact</h4>
+            {emergencyName && <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]"><span className="font-semibold">Name:</span> {emergencyName}</p>}
+            {emergencyPhone && <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]"><span className="font-semibold">Phone:</span> {emergencyPhone}</p>}
+            {emergencyRelation && <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]"><span className="font-semibold">Relationship:</span> {emergencyRelation}</p>}
+          </section>
+        )}
+
+        <div className="flex justify-end pt-2">
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
 
 export const LivingMembersPage: React.FC = () => {
-  const { members, activeWorkspace, inviteMember, tasks } = useData();
+  const { members, activeWorkspace, inviteMember, refreshWorkspaceMembers } = useData();
   const [selectedMember, setSelectedMember] = useState<WorkspaceMember | null>(null);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeWorkspace?.id) {
+      void refreshWorkspaceMembers?.().catch((): void => undefined);
+    }
+  }, [activeWorkspace?.id]);
 
   const [email, setEmail] = useState('');
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -62,10 +176,13 @@ export const LivingMembersPage: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
         {members.map((member) => {
-          const memberTasks = tasks.filter((t) => t.assignedToId === member.id);
-          const completedPoints = memberTasks
-            .filter((t) => t.status === 'COMPLETED')
-            .reduce((acc, curr) => acc + curr.points, 0);
+          const nameParts = getMemberNameParts(member);
+          const emergencyContact = member.emergencyContact;
+          const emergencyName = emergencyContact?.name?.trim();
+          const emergencyRelation = emergencyContact?.relation?.trim();
+          const emergencyPhone = emergencyContact?.phone?.trim();
+          const hasEmergencyContact = Boolean(emergencyName || emergencyRelation || emergencyPhone);
+          const completedPoints = member.contributionPoints ?? 0;
 
           return (
             <Card
@@ -74,9 +191,7 @@ export const LivingMembersPage: React.FC = () => {
             >
               <div className="space-y-4">
                 <div className="flex items-start justify-between">
-                  <div className="relative">
-                    {member.avatarUrl ? <img src={member.avatarUrl} alt={member.name} className="w-14 h-14 rounded-2xl object-cover border-2 border-[#E7EFE8] dark:border-[#354A3D] shadow-sm" /> : <div aria-label="Profile image unavailable" className="w-14 h-14 rounded-2xl border-2 border-[#E7EFE8] dark:border-[#354A3D] bg-[#F3F5F2] dark:bg-[#1D2A23]" />}
-                  </div>
+                  <MemberAvatar member={member} />
                   <Badge
                     variant={member.role === 'WORKSPACE_MANAGER' ? 'primary' : 'neutral'}
                     size="sm"
@@ -87,8 +202,13 @@ export const LivingMembersPage: React.FC = () => {
 
                 <div>
                   <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                    {member.name}
+                    {getMemberDisplayName(member)}
                   </h3>
+                  <p className="mt-1 text-[11px] text-[#78847C] dark:text-[#B1BDB4]">
+                    <span>First name: {nameParts.firstName || '—'}</span>
+                    <span className="mx-1.5">·</span>
+                    <span>Last name: {nameParts.lastName || '—'}</span>
+                  </p>
                   <div className="flex items-center gap-1.5 text-xs text-[#234B3A] dark:text-[#8FAF9A] font-semibold mt-0.5">
                     <Home className="w-3.5 h-3.5" />
                     <span>{member.unitOrRoom}</span>
@@ -106,6 +226,7 @@ export const LivingMembersPage: React.FC = () => {
                       <span>{member.phone}</span>
                     </div>
                   )}
+                  {hasEmergencyContact && <div className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-[#78847C]" /><span>Emergency contact: {[emergencyName, emergencyRelation, emergencyPhone].filter(Boolean).join(' · ')}</span></div>}
                   <div className="flex items-center gap-2">
                     <Calendar className="w-3.5 h-3.5 text-[#78847C]" />
                     <span>Joined {member.joinedDate}</span>
@@ -138,54 +259,12 @@ export const LivingMembersPage: React.FC = () => {
         })}
       </div>
 
-      {/* Member Details Modal */}
       {selectedMember && (
-        <Modal
-          isOpen={true}
+        <MemberProfileModal
+          member={selectedMember}
+          workspaceName={activeWorkspace?.name}
           onClose={() => setSelectedMember(null)}
-          title={selectedMember.name}
-          description={`Roommate Profile in ${activeWorkspace?.name}`}
-        >
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              {selectedMember.avatarUrl ? <img src={selectedMember.avatarUrl} alt={selectedMember.name} className="w-16 h-16 rounded-2xl object-cover border" /> : <div aria-label="Profile image unavailable" className="w-16 h-16 rounded-2xl border bg-[#F3F5F2] dark:bg-[#1D2A23]" />}
-              <div>
-                <h3 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
-                  {selectedMember.name}
-                </h3>
-                <p className="text-xs text-[#78847C] dark:text-[#B1BDB4]">
-                  {selectedMember.email}
-                </p>
-                <div className="mt-1">
-                  <Badge variant="primary" size="sm">
-                    {selectedMember.role.replace('_', ' ')}
-                  </Badge>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs pt-3 border-t border-[#E3EAE4] dark:border-[#354A3D]">
-              <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#1D2A23]">
-                <span className="text-[#78847C] dark:text-[#B1BDB4]">Assigned Quarters</span>
-                <p className="font-bold text-sm text-[#202B25] dark:text-[#F1F4F0] mt-0.5">
-                  {selectedMember.unitOrRoom}
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#1D2A23]">
-                <span className="text-[#78847C] dark:text-[#B1BDB4]">Tenancy Status</span>
-                <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  Active workspace membership
-                </p>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <Button variant="secondary" onClick={() => setSelectedMember(null)}>
-                Close
-              </Button>
-            </div>
-          </div>
-        </Modal>
+        />
       )}
 
       {/* Invite Modal */}

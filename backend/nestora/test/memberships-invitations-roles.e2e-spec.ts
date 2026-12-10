@@ -45,6 +45,7 @@ describe('Memberships, Invitations & Roles RBAC (e2e)', () => {
         fullName: 'RBAC Owner',
         email: `rbac_owner_${Date.now()}@example.com`,
         password: 'Password123!',
+        onboardingJourney: 'OWNER',
       })
       .expect(201);
     ownerToken = ownerRes.body.accessToken;

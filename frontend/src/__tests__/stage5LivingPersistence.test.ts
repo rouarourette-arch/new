@@ -200,10 +200,12 @@ describe('Stage 5: Living Shared Persistence & API Integration', () => {
         reminder: {
           id: 'rem-1',
           title: 'Pay Wifi',
-          message: 'Due 1st of month',
           category: 'BILL',
           reminderDate: '2026-12-01T10:00:00Z',
           isCompleted: false,
+          user: { id: 'owner-1', fullName: 'Demo Owner' },
+          assignedMemberId: 'roommate-1',
+          assignedMember: { id: 'roommate-1', fullName: 'Demo Roommate' },
         },
       });
       vi.spyOn(apiClient, 'patch').mockResolvedValueOnce({
@@ -216,12 +218,16 @@ describe('Stage 5: Living Shared Persistence & API Integration', () => {
 
       const created = await livingService.createReminder('ws-living-1', {
         title: 'Pay Wifi',
-        message: 'Due 1st of month',
         category: 'BILL',
         reminderDate: '2026-12-01T10:00:00Z',
+        assignedMemberId: 'roommate-1',
       });
       expect(created.title).toBe('Pay Wifi');
       expect(created.category).toBe('BILL');
+      expect(created.message).toBe('');
+      expect(created.createdBy?.fullName).toBe('Demo Owner');
+      expect(created.assignedMember?.fullName).toBe('Demo Roommate');
+      expect(apiClient.post).toHaveBeenCalledWith('/households/ws-living-1/reminders', expect.objectContaining({ assignedMemberId: 'roommate-1' }));
 
       const updated = await livingService.updateReminder('ws-living-1', 'rem-1', {
         isCompleted: true,

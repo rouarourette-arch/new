@@ -1,5 +1,5 @@
 import { TasksService } from './tasks.service.js';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TaskStatus } from '../../../../generated/prisma/client.js';
 
 describe('TasksService (Multiple Assignees)', () => {
@@ -55,7 +55,7 @@ describe('TasksService (Multiple Assignees)', () => {
       const result = await service.create('hh-1', 'creator-id', {
         title: 'Deep clean living room',
         assignedUserIds: ['u1', 'u2'],
-      });
+      }, ['tasks:assign']);
 
       expect(result.id).toBe('t-1');
       expect(mockPrisma.task.create).toHaveBeenCalledWith(
@@ -122,7 +122,7 @@ describe('TasksService (Multiple Assignees)', () => {
         service.create('hh-1', 'creator-id', {
           title: 'Wash balcony',
           assignedUserIds: ['u1', 'u2'],
-        }),
+        }, ['tasks:assign']),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -135,8 +135,16 @@ describe('TasksService (Multiple Assignees)', () => {
         service.create('hh-1', 'creator-id', {
           title: 'Clean balcony',
           assignedUserIds: ['outsider-id'],
-        }),
+        }, ['tasks:assign']),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects assignment during task creation without tasks:assign', async () => {
+      mockPrisma.household.findUnique.mockResolvedValue({ workspaceId: 'hh-1' });
+      await expect(service.create('hh-1', 'creator-id', {
+        title: 'Assigned task', assignedUserIds: ['u1'],
+      }, ['tasks:create'])).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.task.create).not.toHaveBeenCalled();
     });
   });
 
@@ -162,7 +170,7 @@ describe('TasksService (Multiple Assignees)', () => {
 
       const result = await service.update('hh-1', 't-1', 'creator-id', {
         assignedUserIds: ['u2', 'u3'], // replacing u1 with u2 and u3
-      });
+      }, ['tasks:assign']);
 
       expect(mockPrisma.task.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -193,7 +201,7 @@ describe('TasksService (Multiple Assignees)', () => {
 
       const result = await service.update('hh-1', 't-1', 'creator-id', {
         assignedUserIds: [],
-      });
+      }, ['tasks:assign']);
 
       expect(mockPrisma.task.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -206,6 +214,32 @@ describe('TasksService (Multiple Assignees)', () => {
         }),
       );
       expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects assignment changes without tasks:assign', async () => {
+      mockPrisma.task.findFirst.mockResolvedValue({ id: 't-1', assignees: [{ id: 'u1' }] });
+      await expect(service.update('hh-1', 't-1', 'roommate', {
+        assignedUserIds: ['u2'],
+      }, ['tasks:create', 'tasks:update_status'])).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.task.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects status changes through general update without tasks:update_status', async () => {
+      mockPrisma.task.findFirst.mockResolvedValue({ id: 't-1', assignees: [] });
+      await expect(service.update('hh-1', 't-1', 'roommate', {
+        status: TaskStatus.COMPLETED,
+      }, ['tasks:create'])).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.task.update).not.toHaveBeenCalled();
+    });
+
+    it('allows roommate task-detail edits and authorized status changes', async () => {
+      mockPrisma.task.findFirst.mockResolvedValue({ id: 't-1', assignees: [] });
+      mockPrisma.task.update.mockResolvedValue({ id: 't-1', title: 'Updated', assignees: [] });
+      mockPrisma.auditLog.create.mockResolvedValue({});
+      await service.update('hh-1', 't-1', 'roommate', {
+        title: 'Updated', status: TaskStatus.COMPLETED,
+      }, ['tasks:create', 'tasks:update_status']);
+      expect(mockPrisma.task.update).toHaveBeenCalled();
     });
   });
 

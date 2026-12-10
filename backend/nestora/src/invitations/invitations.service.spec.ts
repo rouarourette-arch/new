@@ -16,6 +16,7 @@ describe('InvitationsService', () => {
     mockPrisma = {
       $transaction: vi.fn(async (cb) => cb(mockPrisma)),
       workspace: {
+        findFirst: vi.fn(),
         findUnique: vi.fn(),
       },
       user: {
@@ -101,7 +102,7 @@ describe('InvitationsService', () => {
         mockPrisma,
         'existing-u1',
         'Workspace Invitation',
-        expect.any(String),
+        expect.stringContaining('Building Test'),
         'INVITATION',
         'ws-1',
       );
@@ -154,6 +155,14 @@ describe('InvitationsService', () => {
       await expect(service.create('ws-1', 'manager-id', {
         email: 'another@example.com', roleId: 'manager-role',
       })).rejects.toThrow(ForbiddenException);
+    });
+
+    it('keeps PROVIDER out of the general workspace invitation system', async () => {
+      mockPrisma.workspace.findUnique.mockResolvedValue({ id: 'building-1', status: 'ACTIVE', building: { workspaceId: 'building-1' }, household: null });
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+      mockPrisma.role.findFirst.mockResolvedValue({ id: 'provider-role', name: 'PROVIDER', workspaceId: null, permissions: [] });
+      await expect(service.create('building-1', 'owner-1', { email: 'provider@example.test', roleId: 'provider-role' })).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.invitation.create).not.toHaveBeenCalled();
     });
   });
 
@@ -261,6 +270,7 @@ describe('InvitationsService', () => {
       expect(result.workspace).toEqual({ id: 'ws-1', name: 'Building', type: 'BUILDING', workspaceType: 'BUILDING' });
       expect(result.workspace).not.toHaveProperty('details');
     });
+
 
     it('rotates the token on resend and persists only its hash', async () => {
       mockPrisma.invitation.findFirst.mockResolvedValue({ id: 'inv-1', email: 'recipient@example.com', status: 'PENDING', expiresAt: new Date(Date.now() + 100000), tokenHash: 'old-hash', invitedUserId: null });

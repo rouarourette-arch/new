@@ -6,6 +6,9 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsArray,
+  IsUUID,
+  ArrayNotEmpty,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -25,23 +28,19 @@ export class CreateBuildingExpenseDto {
   @IsPositive()
   amount: number;
 
-  @ApiProperty({ description: 'Expense category', example: 'MAINTENANCE' })
+  @ApiProperty({
+    description: 'Individual apartment bills (rent, water, electricity) or shared building expenses (maintenance, repairs, cleaning).',
+    enum: ['RENT', 'WATER', 'ELECTRICITY', 'MAINTENANCE', 'REPAIRS', 'CLEANING'],
+    example: 'MAINTENANCE',
+  })
   @IsString()
   @IsNotEmpty()
+  @IsIn(['RENT', 'WATER', 'ELECTRICITY', 'MAINTENANCE', 'REPAIRS', 'CLEANING'])
   category: string;
 
   @ApiProperty({ description: 'Date expense was incurred', example: '2026-03-01' })
   @IsDateString()
   expenseDate: string;
-
-  @ApiPropertyOptional({
-    description: 'Allocation distribution strategy across apartments',
-    enum: ['AREA_PRORATA', 'EQUAL'],
-    default: 'AREA_PRORATA',
-  })
-  @IsOptional()
-  @IsIn(['AREA_PRORATA', 'EQUAL'])
-  allocationMethod?: 'AREA_PRORATA' | 'EQUAL';
 
   @ApiPropertyOptional({
     description: 'Due date for apartment contribution payments',
@@ -50,6 +49,14 @@ export class CreateBuildingExpenseDto {
   @IsOptional()
   @IsDateString()
   dueDate?: string;
+
+  @ApiPropertyOptional({ description: 'Apartments explicitly included; may include vacant apartments' })
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsUUID('4', { each: true })
+  apartmentIds?: string[];
+
 }
 
 export class UpdateBuildingExpenseDto {
@@ -68,5 +75,16 @@ export class UpdateBuildingExpenseDto {
   @IsOptional()
   @IsString()
   category?: string;
+
+  @ApiPropertyOptional({ description: 'Revised total contribution amount' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsPositive()
+  amount?: number;
+
+  @ApiPropertyOptional({ description: 'Revised contribution due date' })
+  @IsOptional()
+  @IsDateString()
+  dueDate?: string;
 }
 

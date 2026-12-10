@@ -21,12 +21,15 @@ import { GuestsService } from './guests.service.js';
 import { CreateGuestEntryDto, UpdateGuestEntryDto } from './dto/guests.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
+import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 
 @ApiTags('Living - Guest Registry')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, PermissionsGuard)
+@RequirePermissions('workspace:view')
 @Controller('households/:workspaceId/guests')
 export class GuestsController {
   constructor(private readonly guestsService: GuestsService) {}

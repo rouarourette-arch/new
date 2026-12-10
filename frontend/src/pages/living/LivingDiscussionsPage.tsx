@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   MessageSquare,
   Plus,
@@ -14,6 +14,8 @@ import {
   RefreshCw,
   Tag,
   CornerDownRight,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -23,6 +25,8 @@ import { Input, Select } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { livingService } from '../../services/livingService';
 import { DiscussionTopic, DiscussionComment } from '../../types';
+import { useLivingRealtime } from '../../hooks/useLivingRealtime';
+import { bindLivingRealtimeEvents } from '../../services/livingRealtime';
 
 const CATEGORIES = [
   'All',
@@ -36,6 +40,7 @@ const CATEGORIES = [
 
 export const LivingDiscussionsPage: React.FC = () => {
   const { activeWorkspace, currentUser } = useData();
+  const { socket, state: realtimeState, workspaceReady, recoveryVersion } = useLivingRealtime(activeWorkspace?.id, Boolean(currentUser), currentUser?.id);
 
   const [discussions, setDiscussions] = useState<DiscussionTopic[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -69,20 +74,29 @@ export const LivingDiscussionsPage: React.FC = () => {
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  const [newActivity, setNewActivity] = useState<Set<string>>(() => new Set());
+  const activeWorkspaceIdRef = useRef(activeWorkspace?.id);
+  const createRequestIdRef = useRef<string | null>(null);
+  const commentRequestIdRef = useRef<string | null>(null);
+  const seenCommentIdsRef = useRef(new Set<string>());
+  const deletedCommentIdsRef = useRef(new Set<string>());
+  activeWorkspaceIdRef.current = activeWorkspace?.id;
 
   const fetchDiscussions = useCallback(async () => {
     if (!activeWorkspace?.id) return;
+    const requestWorkspaceId = activeWorkspace.id;
     setIsLoading(true);
     setError(null);
     try {
       const cat = selectedCategory !== 'All' ? selectedCategory : undefined;
       const data = await livingService.getDiscussions(activeWorkspace.id, cat);
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
       setDiscussions(data);
     } catch (err: any) {
       console.error('Failed to load discussions:', err);
-      setError(err?.response?.data?.message || 'Failed to load discussions');
+      if (activeWorkspaceIdRef.current === requestWorkspaceId) setError(err?.response?.data?.message || 'Failed to load discussions');
     } finally {
-      setIsLoading(false);
+      if (activeWorkspaceIdRef.current === requestWorkspaceId) setIsLoading(false);
     }
   }, [activeWorkspace?.id, selectedCategory]);
 
@@ -90,18 +104,97 @@ export const LivingDiscussionsPage: React.FC = () => {
     fetchDiscussions();
   }, [fetchDiscussions]);
 
-  const loadDiscussionDetail = async (id: string) => {
+  useEffect(() => {
+    setDiscussions([]);
+    setActiveDiscussion(null);
+    setNewActivity(new Set());
+    setIsLoading(true);
+  }, [activeWorkspace?.id]);
+
+  const loadDiscussionDetail = useCallback(async (id: string) => {
     if (!activeWorkspace?.id) return;
     setIsDetailLoading(true);
     try {
       const topic = await livingService.getDiscussion(activeWorkspace.id, id);
+      if (activeWorkspaceIdRef.current !== activeWorkspace.id) return;
       setActiveDiscussion(topic);
+      setNewActivity((previous) => { const next = new Set(previous); next.delete(id); return next; });
     } catch (err) {
       console.error('Failed to load discussion detail:', err);
     } finally {
       setIsDetailLoading(false);
     }
-  };
+  }, [activeWorkspace?.id]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onCreated = (event: { workspaceId: string; discussion: DiscussionTopic }) => {
+      if (import.meta.env.DEV) console.debug('[living-realtime] forum event received', { socketId: socket.id, userId: currentUser?.id, workspaceId: activeWorkspaceIdRef.current, room: `living:forum:${event.workspaceId}`, eventName: 'forum:discussion:created', updated: event.workspaceId === activeWorkspaceIdRef.current && Boolean(event.discussion?.id) });
+      if (event.workspaceId !== activeWorkspaceIdRef.current || !event.discussion?.id) return;
+      if (selectedCategory !== 'All' && event.discussion.category !== selectedCategory) return;
+      setDiscussions((previous) => previous.some((topic) => topic.id === event.discussion.id)
+        ? previous.map((topic) => topic.id === event.discussion.id ? { ...topic, ...event.discussion } : topic)
+        : [event.discussion, ...previous]);
+      setNewActivity((previous) => new Set(previous).add(event.discussion.id));
+    };
+    const onUpdated = (event: { workspaceId: string; discussion: DiscussionTopic }) => {
+      if (event.workspaceId !== activeWorkspaceIdRef.current || !event.discussion?.id) return;
+      setDiscussions((previous) => previous.flatMap((topic) => {
+        if (topic.id !== event.discussion.id) return [topic];
+        if (selectedCategory !== 'All' && event.discussion.category !== selectedCategory) return [];
+        return [{ ...topic, ...event.discussion }];
+      }));
+      setActiveDiscussion((previous) => previous?.id === event.discussion.id ? { ...previous, ...event.discussion } : previous);
+    };
+    const onDeleted = (event: { workspaceId: string; discussionId: string }) => {
+      if (event.workspaceId !== activeWorkspaceIdRef.current) return;
+      setDiscussions((previous) => previous.filter((topic) => topic.id !== event.discussionId));
+      setActiveDiscussion((previous) => previous?.id === event.discussionId ? null : previous);
+      setNewActivity((previous) => { const next = new Set(previous); next.delete(event.discussionId); return next; });
+    };
+    const onReply = (event: { workspaceId: string; discussionId: string; comment: DiscussionComment }) => {
+      if (import.meta.env.DEV) console.debug('[living-realtime] forum event received', { socketId: socket.id, userId: currentUser?.id, workspaceId: activeWorkspaceIdRef.current, room: `living:forum:${event.workspaceId}`, eventName: 'forum:reply:created', updated: event.workspaceId === activeWorkspaceIdRef.current && Boolean(event.comment?.id) });
+      if (event.workspaceId !== activeWorkspaceIdRef.current || !event.comment?.id || seenCommentIdsRef.current.has(event.comment.id)) return;
+      seenCommentIdsRef.current.add(event.comment.id);
+      if (activeDiscussion?.id === event.discussionId && activeDiscussion.comments?.some((comment) => comment.id === event.comment.id)) return;
+      setDiscussions((previous) => previous.map((topic) => topic.id === event.discussionId
+        ? { ...topic, commentsCount: (topic.commentsCount || 0) + 1 }
+        : topic));
+      setActiveDiscussion((previous) => {
+        if (previous?.id !== event.discussionId) return previous;
+        const comments = previous.comments || [];
+        if (comments.some((comment) => comment.id === event.comment.id)) return previous;
+        return { ...previous, comments: [...comments, event.comment], commentsCount: (previous.commentsCount || 0) + 1 };
+      });
+      if (event.discussionId !== activeDiscussion?.id) setNewActivity((previous) => new Set(previous).add(event.discussionId));
+    };
+    const onReplyDeleted = (event: { workspaceId: string; discussionId: string; commentId: string }) => {
+      if (event.workspaceId !== activeWorkspaceIdRef.current || deletedCommentIdsRef.current.has(event.commentId)) return;
+      deletedCommentIdsRef.current.add(event.commentId);
+      setActiveDiscussion((previous) => {
+        if (previous?.id !== event.discussionId) return previous;
+        const comments = previous.comments || [];
+        if (!comments.some((comment) => comment.id === event.commentId)) return previous;
+        return { ...previous, comments: comments.filter((comment) => comment.id !== event.commentId), commentsCount: Math.max(0, (previous.commentsCount || 0) - 1) };
+      });
+      setDiscussions((previous) => previous.map((topic) => topic.id === event.discussionId
+        ? { ...topic, commentsCount: Math.max(0, (topic.commentsCount || 0) - 1) }
+        : topic));
+    };
+    return bindLivingRealtimeEvents(socket, {
+      'forum:discussion:created': onCreated,
+      'forum:discussion:updated': onUpdated,
+      'forum:discussion:deleted': onDeleted,
+      'forum:reply:created': onReply,
+      'forum:reply:deleted': onReplyDeleted,
+    });
+  }, [socket, activeWorkspace?.id, selectedCategory, activeDiscussion]);
+
+  useEffect(() => {
+    if (recoveryVersion <= 0) return;
+    void fetchDiscussions();
+    if (activeDiscussion?.id) void loadDiscussionDetail(activeDiscussion.id);
+  }, [recoveryVersion, fetchDiscussions, activeDiscussion?.id, loadDiscussionDetail]);
 
   const handleCreateDiscussion = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,12 +202,15 @@ export const LivingDiscussionsPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
+      const clientRequestId = createRequestIdRef.current ??= crypto.randomUUID();
       await livingService.createDiscussion(activeWorkspace.id, {
         title: newTitle.trim(),
         content: newContent.trim(),
         category: newCategory,
         isPinned: newIsPinned,
+        clientRequestId,
       });
+      createRequestIdRef.current = null;
       setIsCreateModalOpen(false);
       setNewTitle('');
       setNewContent('');
@@ -182,12 +278,16 @@ export const LivingDiscussionsPage: React.FC = () => {
 
     setIsSubmittingComment(true);
     try {
+      const clientRequestId = commentRequestIdRef.current ??= crypto.randomUUID();
       const comment = await livingService.addDiscussionComment(
         activeWorkspace.id,
         activeDiscussion.id,
-        { content: commentText.trim() }
+        { content: commentText.trim(), clientRequestId }
       );
+      commentRequestIdRef.current = null;
       setCommentText('');
+      if (seenCommentIdsRef.current.has(comment.id)) return;
+      seenCommentIdsRef.current.add(comment.id);
       // Update comments in activeDiscussion
       setActiveDiscussion((prev) => {
         if (!prev) return null;
@@ -222,6 +322,8 @@ export const LivingDiscussionsPage: React.FC = () => {
         activeDiscussion.id,
         commentId
       );
+      if (deletedCommentIdsRef.current.has(commentId)) return;
+      deletedCommentIdsRef.current.add(commentId);
       setActiveDiscussion((prev) => {
         if (!prev) return null;
         return {
@@ -297,6 +399,11 @@ export const LivingDiscussionsPage: React.FC = () => {
         </div>
       </div>
 
+      <div role="status" className={`flex items-center gap-2 text-xs ${realtimeState === 'connected' && workspaceReady ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+        {realtimeState === 'connected' && workspaceReady ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+        {realtimeState === 'connected' && workspaceReady ? 'Live forum updates connected' : realtimeState === 'connecting' ? 'Reconnecting to live forum updates…' : 'Live updates unavailable · forum still works through Nestora'}
+      </div>
+
       {/* Categories & Search Filter Bar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white dark:bg-[#1D2A23] p-3 rounded-xl border border-[#E3EAE4] dark:border-[#354A3D]">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
@@ -354,9 +461,7 @@ export const LivingDiscussionsPage: React.FC = () => {
           ) : (
             filteredDiscussions.map((topic) => {
               const isSelected = activeDiscussion?.id === topic.id;
-              const authorName = topic.author
-                ? `${topic.author.firstName} ${topic.author.lastName}`
-                : 'Roommate';
+              const authorName = topic.author?.fullName?.trim() || 'Unknown member';
 
               return (
                 <div
@@ -379,6 +484,7 @@ export const LivingDiscussionsPage: React.FC = () => {
                       <Badge variant={getCategoryBadgeVariant(topic.category)}>
                         {topic.category}
                       </Badge>
+                      {newActivity.has(topic.id) && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">New activity</span>}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -406,7 +512,9 @@ export const LivingDiscussionsPage: React.FC = () => {
 
                   <div className="flex items-center justify-between text-[11px] text-[#78847C] dark:text-[#B1BDB4] mt-3 pt-2 border-t border-[#E3EAE4]/60 dark:border-[#354A3D]/60">
                     <span className="flex items-center gap-1">
-                      <User className="w-3 h-3 text-[#234B3A] dark:text-[#8FAF9A]" />
+                      {topic.author?.avatar
+                        ? <img src={topic.author.avatar} alt="" className="h-5 w-5 rounded-full object-cover" />
+                        : <User className="w-3 h-3 text-[#234B3A] dark:text-[#8FAF9A]" />}
                       {authorName}
                     </span>
                     <span className="flex items-center gap-1">
@@ -463,10 +571,9 @@ export const LivingDiscussionsPage: React.FC = () => {
               </h2>
 
               <div className="flex items-center gap-3 text-xs text-[#78847C] dark:text-[#B1BDB4] mt-1.5">
+                {activeDiscussion.author?.avatar && <img src={activeDiscussion.author.avatar} alt="" className="h-6 w-6 rounded-full object-cover" />}
                 <span className="font-medium text-[#202B25] dark:text-[#F1F4F0]">
-                  {activeDiscussion.author
-                    ? `${activeDiscussion.author.firstName} ${activeDiscussion.author.lastName}`
-                    : 'Roommate'}
+                  {activeDiscussion.author?.fullName?.trim() || 'Unknown member'}
                 </span>
                 <span>•</span>
                 <span>{new Date(activeDiscussion.createdAt).toLocaleString()}</span>
@@ -494,9 +601,7 @@ export const LivingDiscussionsPage: React.FC = () => {
                 </div>
               ) : (
                 activeDiscussion.comments.map((comment) => {
-                  const author = comment.author
-                    ? `${comment.author.firstName} ${comment.author.lastName}`
-                    : 'Roommate';
+                  const author = comment.author?.fullName?.trim() || 'Unknown member';
 
                   return (
                     <div
@@ -504,6 +609,7 @@ export const LivingDiscussionsPage: React.FC = () => {
                       className="p-3 rounded-xl bg-[#F8FAF9] dark:bg-[#18231E] border border-[#E3EAE4] dark:border-[#354A3D] space-y-1.5"
                     >
                       <div className="flex items-center justify-between text-xs">
+                        {comment.author?.avatar && <img src={comment.author.avatar} alt="" className="h-5 w-5 rounded-full object-cover" />}
                         <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">
                           {author}
                         </span>
@@ -526,6 +632,16 @@ export const LivingDiscussionsPage: React.FC = () => {
                       <p className="text-xs text-[#202B25] dark:text-[#F1F4F0] leading-relaxed whitespace-pre-line">
                         {comment.content}
                       </p>
+                      {comment.replies?.map((reply) => (
+                        <div key={reply.id} className="ml-4 border-l-2 border-[#DCE5DD] pl-3 pt-2 dark:border-[#354A3D]">
+                          <div className="flex items-center gap-2 text-xs">
+                            {reply.author?.avatar && <img src={reply.author.avatar} alt="" className="h-5 w-5 rounded-full object-cover" />}
+                            <span className="font-semibold text-[#202B25] dark:text-[#F1F4F0]">{reply.author?.fullName?.trim() || 'Unknown member'}</span>
+                            <span className="text-[11px] text-[#78847C] dark:text-[#B1BDB4]">{new Date(reply.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                          </div>
+                          <p className="mt-1 text-xs text-[#202B25] dark:text-[#F1F4F0] whitespace-pre-line">{reply.content}</p>
+                        </div>
+                      ))}
                     </div>
                   );
                 })

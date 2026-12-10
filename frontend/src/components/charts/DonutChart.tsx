@@ -12,6 +12,7 @@ export interface DonutChartProps {
   centerValue?: string;
   size?: number;
   strokeWidth?: number;
+  currencyPrefix?: string;
 }
 
 export const DonutChart: React.FC<DonutChartProps> = ({
@@ -20,6 +21,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
   centerValue,
   size = 180,
   strokeWidth = 22,
+  currencyPrefix = 'TND ',
 }) => {
   const total = data.reduce((acc, curr) => acc + curr.value, 0) || 1;
   const radius = (size - strokeWidth) / 2;
@@ -88,7 +90,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
               <div className="flex items-center gap-2">
                 <span className="text-[#78847C] dark:text-[#B1BDB4]">{percent}%</span>
                 <span className="text-[#202B25] dark:text-[#F1F4F0] font-semibold">
-                  ${item.value.toLocaleString()}
+                  {currencyPrefix}{item.value.toLocaleString()}
                 </span>
               </div>
             </div>

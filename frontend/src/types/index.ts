@@ -9,6 +9,8 @@ export type UserRole =
   | 'PLATFORM_ADMIN'
   | 'WORKSPACE_OWNER'
   | 'WORKSPACE_MANAGER'
+  | 'OWNER'
+  | 'MANAGER'
   | 'RESIDENT'
   | 'ROOMMATE'
   | 'PROVIDER';
@@ -34,6 +36,7 @@ export interface User {
     email: boolean;
     push: boolean;
     billsReminders: boolean;
+    reminders: boolean;
     maintenanceAlerts: boolean;
     communityAnnouncements: boolean;
   };
@@ -49,6 +52,9 @@ export interface Workspace {
   city?: string | null;
   numberOfFloors?: number | null;
   description?: string | null;
+  isDiscoverable?: boolean;
+  allowJoinRequests?: boolean;
+  allowProviderAssignments?: boolean;
   unitsCount?: number | null;
   membersCount?: number | null;
   avatar?: string | null;
@@ -71,13 +77,17 @@ export interface WorkspaceMember {
   unitOrRoom?: string | null;
   joinedDate?: string | null;
   status: 'ACTIVE' | 'SUSPENDED' | 'LEFT' | 'INVITED';
+  contributionPoints?: number;
   phone?: string | null;
+  emergencyContact?: { name?: string | null; relation?: string | null; phone?: string | null } | null;
 }
 
 // =================== NESTORA LIVING ===================
 
 export interface Expense {
   id: string;
+  createdById?: string | null;
+  createdByName?: string | null;
   title: string;
   category:
     | 'Groceries'
@@ -97,21 +107,38 @@ export interface Expense {
     memberName?: string | null;
     shareAmount: number;
     settled: boolean;
+    debtId?: string | null;
+    paymentStatus?: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
+    paidAmount?: number;
+    remainingAmount?: number;
   }[];
+  paymentStatus?: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
   receiptUrl?: string | null;
   notes?: string | null;
 }
 
 export interface InternalSettlement {
   id: string;
+  debtId: string;
   fromMemberId: string;
   fromMemberName?: string | null;
   toMemberId: string;
   toMemberName?: string | null;
   amount: number;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED';
+  submittedById?: string;
+  submittedByName?: string | null;
+  submittedAt?: string;
+  decidedAt?: string | null;
+  decisionByName?: string | null;
+  rejectionReason?: string | null;
   note?: string | null;
+  method?: string | null;
   date: string;
-  status: 'RECORDED' | 'CONFIRMED' | 'PENDING';
+  settlementDate?: string;
+  debtSource?: 'EXPENSE' | 'MANUAL';
+  debtDescription?: string | null;
+  expenseTitle?: string | null;
 }
 
 export interface ChoreTask {
@@ -120,14 +147,117 @@ export interface ChoreTask {
   description?: string | null;
   area?: 'Kitchen' | 'Bathroom' | 'Living Room' | 'Trash & Recycling' | 'Yard / Balcony' | string | null;
   frequency?: 'Daily' | 'Weekly' | 'Bi-weekly' | 'Monthly' | string | null;
+  assignedUserIds?: string[];
+  assignees?: TaskAssignee[];
+  /** Compatibility aliases for older task consumers. */
   assignedToId?: string | null;
   assignedToName?: string | null;
   assignedAvatar?: string | null;
   dueDate?: string | null;
-  status: 'TODO' | 'IN_PROGRESS' | 'COMPLETED';
+  status: 'TODO' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
   priority?: string | null;
   lastCompletedDate?: string | null;
   points?: number | null;
+}
+
+export type RecurringChoreFrequency = 'DAILY' | 'WEEKLY' | 'CUSTOM';
+export type ChoreTemplateState = 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+export type ChoreProposalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type ChoreOccurrenceStatus = 'TODO' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export interface ChoreLifecycleEvent {
+  id: string;
+  eventType: string;
+  previousStatus?: ChoreOccurrenceStatus | null;
+  newStatus?: ChoreOccurrenceStatus | null;
+  actorNameSnapshot?: string | null;
+  note?: string | null;
+  createdAt: string;
+}
+
+export interface ChoreOccurrence {
+  id: string;
+  templateId: string;
+  title: string;
+  description?: string | null;
+  frequency?: RecurringChoreFrequency | null;
+  sequence: number;
+  scheduledDate: string;
+  dueDate?: string | null;
+  dueAt?: string | null;
+  status: ChoreOccurrenceStatus;
+  assignedUserId?: string | null;
+  assignedUserName?: string | null;
+  completedAt?: string | null;
+  completedByName?: string | null;
+  cancelledAt?: string | null;
+  cancelledByName?: string | null;
+  cancellationReason?: string | null;
+  events: ChoreLifecycleEvent[];
+}
+
+export interface ChoreRotationMember {
+  memberId: string;
+  displayName: string;
+  role?: string | null;
+  position: number;
+  active: boolean;
+  enabled: boolean;
+}
+
+export interface ChoreTemplate {
+  id: string;
+  title: string;
+  description?: string | null;
+  frequency: RecurringChoreFrequency;
+  customIntervalDays?: number | null;
+  startDate: string;
+  endDate?: string | null;
+  dueOffsetDays: number;
+  state: ChoreTemplateState;
+  nextSequence: number;
+  nextRotationUserId?: string | null;
+  rotationVersion: number;
+  creator?: { id: string; fullName: string } | null;
+  rotationMembers: ChoreRotationMember[];
+  occurrenceCount: number;
+}
+
+export interface ChoreProposal {
+  id: string;
+  title: string;
+  description?: string | null;
+  frequency: RecurringChoreFrequency;
+  customIntervalDays?: number | null;
+  startDate: string;
+  endDate?: string | null;
+  dueOffsetDays: number;
+  rotationMemberUserIds: string[];
+  proposedRotationMembers: Array<{
+    userId: string;
+    displayName: string;
+    role?: string | null;
+    active: boolean;
+  }>;
+  status: ChoreProposalStatus;
+  proposerNameSnapshot?: string | null;
+  proposer?: { id: string; fullName: string } | null;
+  reviewerNameSnapshot?: string | null;
+  reviewer?: { id: string; fullName: string } | null;
+  reviewedAt?: string | null;
+  rejectionReason?: string | null;
+  approvedTemplate?: { id: string; title: string; state: ChoreTemplateState } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskAssignee {
+  id: string;
+  fullName?: string | null;
+  name?: string | null;
+  email?: string | null;
+  avatar?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface ShoppingItem {
@@ -149,11 +279,27 @@ export interface BillReminder {
   title: string;
   provider?: string | null;
   amount: number;
+  billingPeriod?: string | null;
+  issueDate?: string | null;
   dueDate: string;
   frequency?: 'Monthly' | 'Quarterly' | 'Annual' | 'One-Time' | string | null;
-  category?: 'Electricity' | 'Water' | 'Internet' | 'Gas' | 'Insurance' | 'Waste' | string | null;
-  status: 'PAID' | 'PENDING' | 'OVERDUE';
+  category: 'Electricity' | 'Water' | 'Internet' | 'Rent' | 'Gas' | 'Other';
+  status: 'UNPAID' | 'PENDING' | 'PAID' | 'OVERDUE';
   autoRemindDays?: number | null;
+  assignedMemberId?: string | null;
+  assignedMember?: { id: string; fullName: string; email: string } | null;
+  payments?: BillPayment[];
+}
+
+export interface BillPayment {
+  id: string;
+  amount: number;
+  paidAt: string;
+  createdAt: string;
+  payerId?: string | null;
+  payerNameSnapshot: string;
+  billNameSnapshot: string;
+  payer?: { id: string; fullName: string } | null;
 }
 
 export interface LivingRule {
@@ -185,6 +331,7 @@ export interface LivingMaintenanceRequest {
   description: string;
   images?: string[] | null;
   resolvedAt?: string | null;
+  providerAssignmentId?: string | null;
 }
 
 export interface RoommateOnboardingItem {
@@ -301,25 +448,36 @@ export interface Unit {
   floor?: number | null;
   type?: 'Studio' | '1BR' | '2BR' | '3BR' | 'Penthouse' | 'Commercial' | string | null;
   areaSqFt?: number | null;
-  ownershipSharePercentage?: number | null;
   residentName?: string | null;
   ownerName?: string | null;
   residentUserId?: string | null;
   ownerUserId?: string | null;
   status?: 'OCCUPIED' | 'VACANT' | 'MAINTENANCE' | string | null;
   currentMonthlyDues?: number | null;
+  currentMonthlyDuesMonth?: string | null;
+  monthlyRent?: number | null;
+  description?: string | null;
+  activeOwnershipId?: string | null;
+  activeResidencyId?: string | null;
 }
 
 export interface CommonContribution {
   id: string;
+  category?: string | null;
+  apartmentId?: string | null;
+  expenseId?: string | null;
   unitNumber?: string | null;
+  purpose?: string | null;
   ownerName?: string | null;
   period?: string | null;
   baseDues?: number | null;
   reserveFundContribution?: number | null;
   specialAssessments?: number | null;
   totalDue: number;
-  status: 'RECORDED_PAID' | 'PENDING' | 'OVERDUE' | string;
+  amountPaid?: number;
+  remainingBalance?: number;
+  dueDate?: string | null;
+  status: 'RECORDED_PAID' | 'PAID' | 'PARTIALLY_PAID' | 'UNPAID' | 'PENDING' | 'OVERDUE' | string;
   recordedDate?: string | null;
 }
 
@@ -329,6 +487,14 @@ export interface BuildingMaintenanceTicket {
   title: string;
   buildingName?: string | null;
   location?: string | null;
+  locationLabel?: string | null;
+  category?: string | null;
+  createdByName?: string | null;
+  completionPending?: boolean;
+  completedInterventionId?: string | null;
+  providerReviewId?: string | null;
+  providerReviewsAvailable?: boolean;
+  history?: Array<{ id: string; action: string; createdAt: string; actorName?: string | null }>;
   priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | string | null;
   status?: 'NEW' | 'TRIAGED' | 'DISPATCHED' | 'IN_PROGRESS' | 'COMPLETED' | string | null;
   assignedProviderId?: string | null;
@@ -350,6 +516,17 @@ export interface ServiceProvider {
   complianceVerified?: boolean | null;
   hourlyRate?: number | null;
   status?: 'AVAILABLE' | 'ON_CALL' | 'ENGAGED' | string | null;
+  isApprovedForBuilding?: boolean;
+  buildingAssignmentId?: string | null;
+  serviceCategories?: string[];
+  accountActive?: boolean;
+  profileActive?: boolean;
+  completedInterventionsCount?: number;
+  completedInterventions?: Array<{ id: string; completedAt: string | null; maintenanceRequest: { id: string; title: string } }>;
+  averageRating?: number | null;
+  reviewCount?: number;
+  reviews?: Array<{ id: string; rating: number; review: string | null; createdAt: string; author: { id: string; fullName: string }; intervention: { id: string; maintenanceRequest: { title: string } } }>;
+  providerReviewsAvailable?: boolean;
 }
 
 export interface BuildingExpense {
@@ -363,6 +540,7 @@ export interface BuildingExpense {
   buildingId: string;
   contributionsCount?: number | null;
   totalCollected?: number | null;
+  contributions?: CommonContribution[];
 }
 
 export interface BuildingPayment {
@@ -374,6 +552,8 @@ export interface BuildingPayment {
   contributionId: string;
   apartmentNumber?: string | null;
   expenseTitle?: string | null;
+  category?: string | null;
+  payerName?: string | null;
 }
 
 export interface Intervention {
@@ -383,6 +563,7 @@ export interface Intervention {
   status: string;
   progress?: number | null;
   completedAt?: string | null;
+  history?: Array<{ id: string; action: string; createdAt: string; actorName?: string | null }>;
   maintenanceRequestId: string;
   serviceProviderId: string;
   serviceProvider?: ServiceProvider | null;
@@ -394,12 +575,15 @@ export interface BuildingDocument {
   name: string;
   category: string;
   uploadDate?: string | null;
+  documentDate?: string | null;
   fileSize?: string | null;
+  fileSizeBytes?: number | null;
   fileType?: 'PDF' | 'DOCX' | 'XLSX' | string | null;
   uploadedBy?: string | null;
   accessLevel?: 'ALL_RESIDENTS' | 'OWNERS_ONLY' | 'BOARD_ONLY' | string | null;
-  fileUrl?: string | null;
   description?: string | null;
+  fileAvailable?: boolean;
+  archivedAt?: string | null;
 }
 
 export interface Announcement {
@@ -413,27 +597,58 @@ export interface Announcement {
   pinned?: boolean | null;
   acknowledgedCount?: number | null;
   totalRecipients?: number | null;
+  isAcknowledged?: boolean;
+  eligibleResidentCount?: number;
+  unacknowledgedCount?: number;
+  acknowledgedResidents?: string[];
+  unacknowledgedResidents?: string[];
   targetAudience?: 'ALL_RESIDENTS' | 'OWNERS_ONLY' | 'BOARD_ONLY' | null;
+  archivedAt?: string | null;
 }
 
 export interface AssemblyMeeting {
   id: string;
   title: string;
   date: string;
+  meetingDateTime?: string | null;
+  time?: string | null;
+  description?: string | null;
   location?: string | null;
   type?: 'Annual General Assembly' | 'Extraordinary Meeting' | 'Board Session' | 'Budget Review' | string | null;
-  status: 'SCHEDULED' | 'VOTING_OPEN' | 'CONCLUDED';
+  status: 'SCHEDULED' | 'PLANNED' | 'VOTING_OPEN' | 'COMPLETED' | 'CONCLUDED' | 'CANCELLED';
   quorumAchieved?: boolean | null;
   quorumPercentage?: number | null;
   agendaItems: {
     id: string;
     topic: string;
     requiresVote: boolean;
+    voteStatus?: 'SCHEDULED' | 'OPEN' | 'CLOSED';
+    startDate?: string;
+    endDate?: string;
     votesFor?: number | null;
     votesAgainst?: number | null;
     votesAbstain?: number | null;
     userVote?: 'FOR' | 'AGAINST' | 'ABSTAIN' | null;
   }[];
+}
+
+export interface VoteParticipant {
+  userId: string;
+  fullName: string;
+  apartmentNumber?: string | null;
+  status: 'VOTED' | 'NOT_VOTED';
+  choice?: 'FOR' | 'AGAINST' | 'ABSTAIN' | string | null;
+  votedAt?: string | null;
+}
+
+export interface VoteParticipation {
+  voteId: string;
+  title: string;
+  status: string;
+  totalEligible: number;
+  votedCount: number;
+  notVotedCount: number;
+  participants: VoteParticipant[];
 }
 
 export interface MasterCalendarEvent {
@@ -442,6 +657,8 @@ export interface MasterCalendarEvent {
   description?: string | null;
   date: string;
   time?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
   type: 'MAINTENANCE' | 'MEETING' | 'COMMUNITY' | 'INSPECTION' | 'QUIET_HOURS';
   location?: string | null;
   organizer?: string | null;
@@ -531,9 +748,12 @@ export interface SystemNotification {
   title: string;
   message: string;
   category: string;
+  type?: string;
   timestamp: string;
   read: boolean;
-  linkUrl?: string | null;
+  workspaceId?: string | null;
+  workspaceType?: WorkspaceType;
+  dedupeKey?: string | null;
 }
 
 // =================== LIVING DISCUSSIONS & CHAT ===================
@@ -544,9 +764,8 @@ export interface DiscussionComment {
   authorId: string;
   author?: {
     id: string;
-    firstName: string;
-    lastName: string;
-    avatarUrl?: string | null;
+      fullName?: string | null;
+      avatar?: string | null;
   } | null;
   content: string;
   parentId?: string | null;
@@ -561,9 +780,8 @@ export interface DiscussionTopic {
   authorId: string;
   author?: {
     id: string;
-    firstName: string;
-    lastName: string;
-    avatarUrl?: string | null;
+      fullName?: string | null;
+      avatar?: string | null;
   } | null;
   title: string;
   content: string;
@@ -581,9 +799,9 @@ export interface ChatMessage {
   senderId: string;
   sender?: {
     id: string;
-    firstName: string;
-    lastName: string;
-    avatarUrl?: string | null;
+    fullName: string;
+    email?: string;
+    avatar?: string | null;
   } | null;
   content: string;
   createdAt: string;
@@ -600,9 +818,9 @@ export interface ChatConversation {
     lastReadAt?: string | null;
     user?: {
       id: string;
-      firstName: string;
-      lastName: string;
-      avatarUrl?: string | null;
+      fullName: string;
+      email?: string;
+      avatar?: string | null;
     } | null;
   }[];
   messages?: ChatMessage[];

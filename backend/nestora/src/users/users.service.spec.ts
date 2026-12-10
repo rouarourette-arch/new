@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { UsersService } from './users.service.js';
 
 describe('UsersService', () => {
@@ -9,6 +9,9 @@ describe('UsersService', () => {
     passwordHash: 'secret-hash',
     phone: '+21600000000',
     avatar: null,
+    emergencyContactName: null,
+    emergencyContactRelation: null,
+    emergencyContactPhone: null,
     createdAt: new Date('2026-11-04T00:00:00.000Z'),
     isActive: true,
     accountSettings: {
@@ -112,6 +115,30 @@ describe('UsersService', () => {
     });
     expect(result.theme).toBe('dark');
     expect(result.language).toBe('fr');
+  });
+
+  it('persists emergency contact values and a validated profile image using existing user fields', async () => {
+    const avatar = 'data:image/jpeg;base64,/9j/';
+    const updatedUser = { ...mockUser, avatar, emergencyContactName: 'Sam Ben Ali', emergencyContactRelation: 'Sibling', emergencyContactPhone: '+21600000001' };
+    const prisma = {
+      user: { findUnique: vi.fn().mockResolvedValue(mockUser), update: vi.fn().mockResolvedValue(updatedUser) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: 'audit-2' }) },
+    };
+    const service = new UsersService(prisma as never);
+    const profile = await service.updateProfile('user-uuid-1', {
+      avatar,
+      emergencyContactName: 'Sam Ben Ali',
+      emergencyContactRelation: 'Sibling',
+      emergencyContactPhone: '+21600000001',
+    });
+    expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ avatar, emergencyContactName: 'Sam Ben Ali', emergencyContactRelation: 'Sibling', emergencyContactPhone: '+21600000001' }) }));
+    expect(profile.emergencyContact).toEqual({ name: 'Sam Ben Ali', relation: 'Sibling', phone: '+21600000001' });
+  });
+
+  it('rejects unsupported data image formats', async () => {
+    const prisma = { user: { findUnique: vi.fn().mockResolvedValue(mockUser) } };
+    const service = new UsersService(prisma as never);
+    await expect(service.updateProfile('user-uuid-1', { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

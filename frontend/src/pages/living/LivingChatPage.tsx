@@ -9,6 +9,8 @@ import {
   Search,
   AlertCircle,
   Hash,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -18,9 +20,12 @@ import { Input } from '../../components/ui/Input';
 import { useData } from '../../contexts/DataContext';
 import { livingService } from '../../services/livingService';
 import { ChatConversation, ChatMessage } from '../../types';
+import { useLivingRealtime } from '../../hooks/useLivingRealtime';
+import { bindLivingRealtimeEvents } from '../../services/livingRealtime';
 
 export const LivingChatPage: React.FC = () => {
   const { activeWorkspace, currentUser, members } = useData();
+  const { socket, state: realtimeState, workspaceReady, recoveryVersion } = useLivingRealtime(activeWorkspace?.id, Boolean(currentUser), currentUser?.id);
 
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -39,6 +44,13 @@ export const LivingChatPage: React.FC = () => {
   const [isCreatingConv, setIsCreatingConv] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const activeWorkspaceIdRef = useRef(activeWorkspace?.id);
+  const pendingChatRequestRef = useRef<{ content: string; id: string } | null>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [onlineUsersByConversation, setOnlineUsersByConversation] = useState<Record<string, string[]>>({});
+  const [typingUserId, setTypingUserId] = useState<string | null>(null);
+  const conversationRoomIds = conversations.map((conversation) => conversation.id).join('|');
+  activeWorkspaceIdRef.current = activeWorkspace?.id;
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -46,8 +58,10 @@ export const LivingChatPage: React.FC = () => {
 
   const fetchConversations = useCallback(async (selectFirst = false) => {
     if (!activeWorkspace?.id) return;
+    const requestWorkspaceId = activeWorkspace.id;
     try {
       const convs = await livingService.getConversations(activeWorkspace.id);
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
       setConversations(convs);
 
       // If no active conversation selected yet or selectFirst requested
@@ -55,27 +69,45 @@ export const LivingChatPage: React.FC = () => {
         setActiveConversationId(convs[0].id);
       }
     } catch (err: any) {
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
       console.error('Failed to load conversations:', err);
       setError(err?.response?.data?.message || 'Failed to load conversations');
     } finally {
-      setIsLoading(false);
+      if (activeWorkspaceIdRef.current === requestWorkspaceId) setIsLoading(false);
     }
   }, [activeWorkspace?.id, activeConversationId]);
 
   const fetchActiveConversation = useCallback(async (convId: string) => {
     if (!activeWorkspace?.id) return;
+    const requestWorkspaceId = activeWorkspace.id;
     try {
       const conv = await livingService.getConversation(activeWorkspace.id, convId);
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
       setActiveConversation(conv);
-      setMessages(conv.messages || []);
+      setMessages((previous) => {
+        const combined = new Map(previous.map((message) => [message.id, message]));
+        (conv.messages || []).forEach((message) => combined.set(message.id, message));
+        return [...combined.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      });
+      setError(null);
       // Mark as read
       await livingService.markConversationRead(activeWorkspace.id, convId).catch(() => {});
-    } catch (err) {
+      setConversations((previous) => previous.map((item) => item.id === convId ? { ...item, unreadCount: 0 } : item));
+    } catch (err: any) {
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
       console.error('Failed to fetch conversation detail:', err);
+      setError(err?.response?.data?.message || 'Failed to load messages');
     }
   }, [activeWorkspace?.id]);
 
   useEffect(() => {
+    activeWorkspaceIdRef.current = activeWorkspace?.id;
+    setConversations([]);
+    setActiveConversationId(null);
+    setActiveConversation(null);
+    setMessages([]);
+    setMessageText('');
+    setError(null);
     setIsLoading(true);
     fetchConversations(true);
   }, [activeWorkspace?.id]);
@@ -86,14 +118,78 @@ export const LivingChatPage: React.FC = () => {
     }
   }, [activeConversationId, fetchActiveConversation]);
 
-  // Polling for new messages every 5 seconds
   useEffect(() => {
-    if (!activeConversationId || !activeWorkspace?.id) return;
-    const interval = setInterval(() => {
-      fetchActiveConversation(activeConversationId);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [activeConversationId, activeWorkspace?.id, fetchActiveConversation]);
+    if (!socket || realtimeState !== 'connected' || !workspaceReady) return;
+    const ids = conversationRoomIds ? conversationRoomIds.split('|') : [];
+    ids.forEach((conversationId) => socket.emit('chat:join', { conversationId }, (result: { ok?: boolean } | Error) => {
+      if (import.meta.env.DEV) console.debug('[living-realtime] chat subscription acknowledgement', { socketId: socket.id, userId: currentUser?.id, workspaceId: activeWorkspace?.id, conversationId, room: `living:chat:${conversationId}`, ok: !(result instanceof Error) && result?.ok === true });
+    }));
+    return () => {
+      if (socket.connected) ids.forEach((conversationId) => socket.emit('chat:leave', { conversationId }));
+    };
+  }, [socket, realtimeState, workspaceReady, conversationRoomIds]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onMessage = (event: { workspaceId: string; conversationId: string; message: unknown }) => {
+      if (import.meta.env.DEV) console.debug('[living-realtime] chat event received', { socketId: socket.id, userId: currentUser?.id, workspaceId: activeWorkspaceIdRef.current, room: `living:chat:${event.conversationId}`, eventName: 'chat:message:new', updated: event.workspaceId === activeWorkspaceIdRef.current && Boolean((event.message as ChatMessage | undefined)?.id) });
+      if (event.workspaceId !== activeWorkspaceIdRef.current) return;
+      const message = event.message as ChatMessage;
+      if (!message?.id) return;
+      if (event.conversationId === activeConversationId) {
+        setMessages((previous) => {
+          const combined = new Map(previous.map((item) => [item.id, item]));
+          combined.set(message.id, message);
+          return [...combined.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        });
+      }
+      setConversations((previous) => previous.map((conversation) => conversation.id === event.conversationId ? {
+        ...conversation,
+        lastMessage: message,
+        updatedAt: message.createdAt,
+        unreadCount: message.senderId === currentUser?.id || event.conversationId === activeConversationId
+          ? 0
+          : (conversation.unreadCount ?? 0) + 1,
+      } : conversation));
+    };
+    const onPresenceSnapshot = (event: { conversationId: string; onlineUserIds: string[] }) => {
+      setOnlineUsersByConversation((previous) => ({ ...previous, [event.conversationId]: event.onlineUserIds }));
+    };
+    const onPresence = (event: { conversationId: string; userId: string; online: boolean }) => {
+      setOnlineUsersByConversation((previous) => {
+        const users = new Set(previous[event.conversationId] ?? []);
+        if (event.online) users.add(event.userId); else users.delete(event.userId);
+        return { ...previous, [event.conversationId]: [...users] };
+      });
+    };
+    const onTyping = (event: { conversationId: string; userId: string; isTyping: boolean }) => {
+      if (event.conversationId !== activeConversationId) return;
+      setTypingUserId(event.isTyping ? event.userId : null);
+    };
+    const onRead = (event: { conversationId: string; userId: string }) => {
+      if (event.userId === currentUser?.id) {
+        setConversations((previous) => previous.map((conversation) => conversation.id === event.conversationId ? { ...conversation, unreadCount: 0 } : conversation));
+      }
+    };
+    return bindLivingRealtimeEvents(socket, {
+      'chat:message:new': onMessage,
+      'chat:presence:snapshot': onPresenceSnapshot,
+      'chat:presence': onPresence,
+      'chat:typing': onTyping,
+      'chat:read': onRead,
+    });
+  }, [socket, activeWorkspace?.id, activeConversationId, currentUser?.id]);
+
+  useEffect(() => {
+    if (recoveryVersion > 0) {
+      void fetchConversations();
+      if (activeConversationId) void fetchActiveConversation(activeConversationId);
+    }
+  }, [recoveryVersion, fetchConversations, fetchActiveConversation, activeConversationId]);
+
+  useEffect(() => () => {
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+  }, []);
 
   // Scroll to bottom when messages update
   useEffect(() => {
@@ -105,29 +201,54 @@ export const LivingChatPage: React.FC = () => {
     if (!messageText.trim() || !activeConversationId || !activeWorkspace?.id) return;
 
     const textToSend = messageText.trim();
+    const requestWorkspaceId = activeWorkspace.id;
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (socket?.connected) socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: false });
     setMessageText('');
     setIsSending(true);
 
     try {
       const sentMsg = await livingService.sendChatMessage(
-        activeWorkspace.id,
+        requestWorkspaceId,
         activeConversationId,
-        textToSend
+        textToSend,
+        pendingChatRequestRef.current?.content === textToSend
+          ? pendingChatRequestRef.current.id
+          : (pendingChatRequestRef.current = { content: textToSend, id: crypto.randomUUID() }).id
       );
-      setMessages((prev) => [...prev, sentMsg]);
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
+      pendingChatRequestRef.current = null;
+      setMessages((prev) => {
+        const combined = new Map(prev.map((message) => [message.id, message]));
+        combined.set(sentMsg.id, sentMsg);
+        return [...combined.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      });
       // Update snippet in conversation list
       setConversations((prev) =>
         prev.map((c) =>
           c.id === activeConversationId
-            ? { ...c, lastMessage: sentMsg, updatedAt: sentMsg.createdAt }
+            ? { ...c, lastMessage: sentMsg, updatedAt: sentMsg.createdAt, unreadCount: 0 }
             : c
         )
       );
     } catch (err: any) {
+      if (activeWorkspaceIdRef.current !== requestWorkspaceId) return;
       alert(err?.response?.data?.message || 'Failed to send message');
       setMessageText(textToSend); // restore unsent message
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleMessageTextChange = (value: string) => {
+    setMessageText(value);
+    if (!activeConversationId || !socket?.connected) return;
+    socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: Boolean(value.trim()) });
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (value.trim()) {
+      typingTimeoutRef.current = setTimeout(() => {
+        socket.emit('chat:typing', { conversationId: activeConversationId, isTyping: false });
+      }, 1400);
     }
   };
 
@@ -167,7 +288,7 @@ export const LivingChatPage: React.FC = () => {
     // Direct chat: show other participant's name
     const otherPart = conv.participants?.find((p) => p.userId !== currentUser.id);
     if (otherPart?.user) {
-      return `${otherPart.user.firstName} ${otherPart.user.lastName}`;
+      return otherPart.user.fullName || 'Household member';
     }
     return 'Direct Chat';
   };
@@ -219,6 +340,11 @@ export const LivingChatPage: React.FC = () => {
           <span>{error}</span>
         </div>
       )}
+
+      <div role="status" className={`flex items-center gap-2 text-xs ${realtimeState === 'connected' && workspaceReady ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+        {realtimeState === 'connected' && workspaceReady ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+        {realtimeState === 'connected' && workspaceReady ? 'Live updates connected' : realtimeState === 'connecting' ? 'Reconnecting to live updates… messages still work' : 'Live updates unavailable · messages still work through Nestora'}
+      </div>
 
       {/* Chat Interface Container */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 h-[720px] bg-white dark:bg-[#1D2A23] rounded-2xl border border-[#E3EAE4] dark:border-[#354A3D] overflow-hidden shadow-sm">
@@ -279,6 +405,7 @@ export const LivingChatPage: React.FC = () => {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1">
                         <span className="font-semibold text-xs truncate">{title}</span>
+                        {(conv.unreadCount ?? 0) > 0 && <span className="min-w-5 rounded-full bg-emerald-600 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">{conv.unreadCount}</span>}
                         {conv.lastMessage && (
                           <span
                             className={`text-[10px] whitespace-nowrap ${
@@ -330,7 +457,7 @@ export const LivingChatPage: React.FC = () => {
                       {getConversationTitle(activeConversation)}
                     </h2>
                     <p className="text-[10px] text-[#78847C] dark:text-[#B1BDB4] mt-0.5">
-                      {activeConversation.participants?.length || 0} participants
+                      {activeConversation.participants?.length || 0} participants · {(onlineUsersByConversation[activeConversationId] || []).length} online
                     </p>
                   </div>
                 </div>
@@ -348,7 +475,7 @@ export const LivingChatPage: React.FC = () => {
                   messages.map((msg) => {
                     const isMe = msg.senderId === currentUser.id;
                     const senderName = msg.sender
-                      ? `${msg.sender.firstName} ${msg.sender.lastName}`
+                      ? msg.sender.fullName || 'Household member'
                       : 'Roommate';
 
                     return (
@@ -390,6 +517,7 @@ export const LivingChatPage: React.FC = () => {
               </div>
 
               {/* Message Input Box */}
+              {typingUserId && <p className="px-4 pb-1 text-[10px] text-[#78847C] dark:text-[#B1BDB4]">{members.find((member) => member.userId === typingUserId)?.name || 'A household member'} is typing…</p>}
               <form
                 onSubmit={handleSendMessage}
                 className="p-3 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center gap-2"
@@ -398,7 +526,7 @@ export const LivingChatPage: React.FC = () => {
                   type="text"
                   placeholder="Type a message..."
                   value={messageText}
-                  onChange={(e) => setMessageText(e.target.value)}
+                  onChange={(e) => handleMessageTextChange(e.target.value)}
                   className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-[#E3EAE4] dark:border-[#354A3D] bg-[#F8FAF9] dark:bg-[#18231E] text-[#202B25] dark:text-[#F1F4F0] focus:outline-none focus:ring-1 focus:ring-[#234B3A]"
                 />
                 <Button
@@ -446,13 +574,14 @@ export const LivingChatPage: React.FC = () => {
             </label>
             <div className="max-h-48 overflow-y-auto border border-[#E3EAE4] dark:border-[#354A3D] rounded-xl p-2 space-y-1">
               {members
-                .filter((m) => m.id !== currentUser.id)
+                .filter((m) => m.status === 'ACTIVE' && m.userId && m.userId !== currentUser.id)
                 .map((member) => {
-                  const isChecked = selectedUserIds.includes(member.id);
+                  const participantUserId = member.userId!;
+                  const isChecked = selectedUserIds.includes(participantUserId);
                   return (
                     <label
                       key={member.id}
-                      onClick={() => toggleUserSelection(member.id)}
+                      onClick={() => toggleUserSelection(participantUserId)}
                       className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-colors text-xs ${
                         isChecked
                           ? 'bg-[#234B3A]/10 dark:bg-[#8FAF9A]/20 text-[#234B3A] dark:text-[#8FAF9A]'

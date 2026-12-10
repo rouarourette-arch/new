@@ -1,12 +1,14 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { AuthModule } from '../auth/auth.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 
 // Buildings & Apartments
 import { BuildingsController } from './buildings/buildings.controller.js';
 import { BuildingsService } from './buildings/buildings.service.js';
 import { ApartmentsController } from './apartments/apartments.controller.js';
 import { ApartmentsService } from './apartments/apartments.service.js';
+import { ApartmentsManagementGuard } from './apartments/apartments-management.guard.js';
 
 // Expenses & Contributions
 import { BuildingExpensesController } from './expenses/building-expenses.controller.js';
@@ -29,6 +31,7 @@ import { AnnouncementsService } from './announcements/announcements.service.js';
 // Documents
 import { BuildingDocumentsController } from './documents/building-documents.controller.js';
 import { BuildingDocumentsService } from './documents/building-documents.service.js';
+import { BuildingDocumentStorageService } from './documents/building-document-storage.service.js';
 
 // Financial Reports
 import { BuildingReportsController } from './reports/building-reports.controller.js';
@@ -37,9 +40,10 @@ import { BuildingReportsService } from './reports/building-reports.service.js';
 // Meetings & GA Voting
 import { MeetingsController } from './meetings/meetings.controller.js';
 import { MeetingsService } from './meetings/meetings.service.js';
+import { BuildingVoteLifecycleScheduler } from './meetings/building-vote-lifecycle.scheduler.js';
 
 @Module({
-  imports: [PrismaModule, AuthModule],
+  imports: [PrismaModule, AuthModule, NotificationsModule],
   controllers: [
     BuildingsController,
     ApartmentsController,
@@ -55,14 +59,17 @@ import { MeetingsService } from './meetings/meetings.service.js';
   providers: [
     BuildingsService,
     ApartmentsService,
+    ApartmentsManagementGuard,
     BuildingExpensesService,
     ContributionsService,
     BuildingPaymentsService,
     MaintenanceService,
     AnnouncementsService,
     BuildingDocumentsService,
+    BuildingDocumentStorageService,
     BuildingReportsService,
     MeetingsService,
+    BuildingVoteLifecycleScheduler,
   ],
   exports: [
     BuildingsService,

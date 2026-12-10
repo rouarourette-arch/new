@@ -1,5 +1,5 @@
 import { HouseholdsService } from './households.service.js';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
 describe('HouseholdsService', () => {
   let service: HouseholdsService;
@@ -18,6 +18,7 @@ describe('HouseholdsService', () => {
       membership: {
         count: vi.fn(),
         findMany: vi.fn(),
+        findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', role: { name: 'OWNER' } }),
       },
       auditLog: {
         create: vi.fn(),
@@ -54,12 +55,22 @@ describe('HouseholdsService', () => {
         NotFoundException,
       );
     });
+
+    it('denies household administration details to PROVIDER members', async () => {
+      mockPrisma.household.findUnique.mockResolvedValue({ workspaceId: 'hh-1', workspace: {}, _count: {} });
+      mockPrisma.membership.findUnique.mockResolvedValue({ status: 'ACTIVE', role: { name: 'PROVIDER' } });
+      await expect(service.getHousehold('hh-1', 'provider-1')).rejects.toThrow(ForbiddenException);
+    });
   });
 
   describe('updateHousehold', () => {
     it('updates household details and syncs parent workspace', async () => {
       mockPrisma.household.findUnique.mockResolvedValue({
         workspaceId: 'hh-1',
+      });
+      mockPrisma.membership.findUnique.mockResolvedValue({
+        status: 'ACTIVE',
+        role: { name: 'OWNER', permissions: [] },
       });
       mockPrisma.household.update.mockResolvedValue({
         workspaceId: 'hh-1',
@@ -80,6 +91,18 @@ describe('HouseholdsService', () => {
         }),
       );
       expect(mockPrisma.auditLog.create).toHaveBeenCalled();
+    });
+
+    it('rejects a PROVIDER even if a role has workspace:edit', async () => {
+      mockPrisma.household.findUnique.mockResolvedValue({ workspaceId: 'hh-1' });
+      mockPrisma.membership.findUnique.mockResolvedValue({
+        status: 'ACTIVE',
+        role: { name: 'PROVIDER', permissions: [{ code: 'workspace:edit' }] },
+      });
+
+      await expect(service.updateHousehold('hh-1', 'provider-1', { name: 'Changed' }))
+        .rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.household.update).not.toHaveBeenCalled();
     });
   });
 

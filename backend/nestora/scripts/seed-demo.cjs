@@ -11,7 +11,7 @@
  * - Uses stable demo workspace/record IDs.
  * - Uses dedicated @nestora.demo accounts.
  * - Does not delete existing records or touch the platform admin.
- * - Re-seeding resets passwords only for the dedicated demo accounts below.
+ * - Existing demo account profiles and credentials are preserved.
  */
 
 const { Client } = require('pg');
@@ -31,9 +31,11 @@ const IDS = {
     householdExpense2: '20000000-0000-4000-8000-000000000002',
     buildingExpense1: '30000000-0000-4000-8000-000000000001',
     buildingExpense2: '30000000-0000-4000-8000-000000000002',
+    buildingMonthlyDuesExpense: '30000000-0000-4000-8000-000000000003',
     apartment1: '40000000-0000-4000-8000-000000000001',
     apartment2: '40000000-0000-4000-8000-000000000002',
     shoppingList: '50000000-0000-4000-8000-000000000001',
+    decemberShoppingList: '50000000-0000-4000-8000-000000000002',
     task1: '60000000-0000-4000-8000-000000000001',
     task2: '60000000-0000-4000-8000-000000000002',
     task3: '60000000-0000-4000-8000-000000000003',
@@ -42,13 +44,64 @@ const IDS = {
     budget1: '80000000-0000-4000-8000-000000000001',
     maintenance1: '90000000-0000-4000-8000-000000000001',
     maintenance2: '90000000-0000-4000-8000-000000000002',
+    maintenanceAccepted: '90000000-0000-4000-8000-000000000003',
+    maintenanceAwaitingConfirmation: '90000000-0000-4000-8000-000000000004',
+    maintenanceCompleted: '90000000-0000-4000-8000-000000000005',
     provider: 'a0000000-0000-4000-8000-000000000001',
+    livingProviderProfile: 'a0000000-0000-4000-8000-000000000002',
+    buildingProviderProfile: 'a0000000-0000-4000-8000-000000000003',
+    livingProviderAssignment: 'a2000000-0000-4000-8000-000000000001',
+    buildingProviderAssignment: 'a2000000-0000-4000-8000-000000000002',
+    livingProviderRole: 'a4000000-0000-4000-8000-000000000001',
     intervention: 'a1000000-0000-4000-8000-000000000001',
+    interventionAccepted: 'a1000000-0000-4000-8000-000000000002',
+    interventionAwaitingConfirmation: 'a1000000-0000-4000-8000-000000000003',
+    interventionCompleted: 'a1000000-0000-4000-8000-000000000004',
     meeting: 'b0000000-0000-4000-8000-000000000001',
     vote: 'b1000000-0000-4000-8000-000000000001',
     aiConversation: 'c0000000-0000-4000-8000-000000000001',
     aiAction: 'c1000000-0000-4000-8000-000000000001',
 };
+
+const SHOPPING_DEMO_USERS = {
+    livingOwner: 'living.owner@nestora.demo',
+    roommate1: 'roommate1@nestora.demo',
+    roommate2: 'roommate2@nestora.demo',
+    roommate3: 'roommate3@nestora.demo',
+};
+
+const DECEMBER_SHOPPING_ITEMS = [
+    ['52000000-0000-4000-8000-000000000001', 'Coffee beans', '2.00', true, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000002', 'Oat milk', '3.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000003', 'Olive oil', '1.00', false, 'PENDING', 'roommate1'],
+    ['52000000-0000-4000-8000-000000000004', 'Fresh fruit', '1.50', false, 'PENDING', 'roommate2'],
+    ['52000000-0000-4000-8000-000000000005', 'Party snacks', '1.00', false, 'REJECTED', 'roommate3'],
+    ['52000000-0000-4000-8000-000000000006', 'Milk', '2.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000007', 'Bread', '2.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000008', 'Eggs', '12.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000009', 'Tomatoes', '1.50', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000010', 'Dish soap', '1.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000011', 'Bathroom cleaner', '1.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000012', 'Trash bags', '2.00', false, 'APPROVED', 'livingOwner'],
+    ['52000000-0000-4000-8000-000000000013', 'Rice', '1.00', false, 'APPROVED', 'livingOwner'],
+];
+
+const RESTOCK_DEMO_ITEMS = [
+    ['51000000-0000-4000-8000-000000000005', 'Bathroom cleaner', '1.00', false, 'roommate1'],
+    ['51000000-0000-4000-8000-000000000006', 'LED bulbs', '4.00', true, 'roommate2'],
+    ['51000000-0000-4000-8000-000000000007', 'Spare bin bags', '2.00', false, 'roommate3'],
+];
+
+const SHOPPING_HISTORY = [
+    ['53000000-0000-4000-8000-000000000001', 'ADDED', 'Coffee beans', 'livingOwner', '52000000-0000-4000-8000-000000000001', 'decemberShoppingList', '2026-11-30T08:30:00.000Z'],
+    ['53000000-0000-4000-8000-000000000002', 'PURCHASED', 'Coffee beans', 'roommate2', '52000000-0000-4000-8000-000000000001', 'decemberShoppingList', '2026-12-01T12:10:00.000Z'],
+    ['53000000-0000-4000-8000-000000000003', 'ADDED', 'Oat milk', 'livingOwner', '52000000-0000-4000-8000-000000000002', 'decemberShoppingList', '2026-12-01T07:50:00.000Z'],
+    ['53000000-0000-4000-8000-000000000004', 'PROPOSED', 'Olive oil', 'roommate1', '52000000-0000-4000-8000-000000000003', 'decemberShoppingList', '2026-12-01T09:00:00.000Z'],
+    ['53000000-0000-4000-8000-000000000005', 'PROPOSED', 'Fresh fruit', 'roommate2', '52000000-0000-4000-8000-000000000004', 'decemberShoppingList', '2026-12-01T09:15:00.000Z'],
+    ['53000000-0000-4000-8000-000000000006', 'PROPOSED', 'Party snacks', 'roommate3', '52000000-0000-4000-8000-000000000005', 'decemberShoppingList', '2026-11-29T11:00:00.000Z'],
+    ['53000000-0000-4000-8000-000000000007', 'REJECTED', 'Party snacks', 'livingOwner', '52000000-0000-4000-8000-000000000005', 'decemberShoppingList', '2026-11-30T10:00:00.000Z'],
+    ['53000000-0000-4000-8000-000000000008', 'PURCHASED', 'LED bulbs', 'roommate2', '51000000-0000-4000-8000-000000000006', 'shoppingList', '2026-12-01T13:00:00.000Z'],
+];
 
 const dateOffset = (days) => {
     const date = new Date();
@@ -93,6 +146,89 @@ async function insertIgnore(client, table, row, conflictColumns) {
     );
 }
 
+function assertSafeDemoDatabase() {
+    const target = new URL(process.env.DATABASE_URL);
+    const host = target.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    const database = decodeURIComponent(target.pathname.replace(/^\//, ''));
+    if (!['localhost', '127.0.0.1', '::1'].includes(host) || database !== 'nestora_db'
+        || process.env.NODE_ENV === 'production') {
+        throw new Error('Refusing demo seed: DATABASE_URL must target local nestora_db and NODE_ENV must not be production.');
+    }
+}
+
+async function seedShoppingData(client, users) {
+    const workspaceId = IDS.livingWorkspace;
+    const restock = await client.query(
+        'SELECT id FROM shopping_lists WHERE id = $1 AND "householdId" = $2',
+        [IDS.shoppingList, workspaceId],
+    );
+    if (!restock.rowCount) throw new Error('Existing Demo Shared Home Restock list is missing; refusing to create a replacement.');
+
+    let monthly = await client.query(
+        `SELECT id FROM shopping_lists WHERE "householdId" = $1 AND "listType" = 'MONTHLY' AND "monthKey" = '2026-12' LIMIT 1`,
+        [workspaceId],
+    );
+    if (!monthly.rowCount) {
+        await insertIgnore(client, 'shopping_lists', {
+            id: IDS.decemberShoppingList,
+            name: 'Monthly Shopping — December 2026',
+            householdId: workspaceId,
+            listType: 'MONTHLY',
+            monthKey: '2026-12',
+        }, ['id']);
+        monthly = await client.query(
+            `SELECT id FROM shopping_lists WHERE "householdId" = $1 AND "listType" = 'MONTHLY' AND "monthKey" = '2026-12' LIMIT 1`,
+            [workspaceId],
+        );
+    }
+    if (!monthly.rowCount) throw new Error('Could not locate December 2026 monthly list after insert.');
+    const monthlyListId = monthly.rows[0].id;
+    await client.query(
+        `UPDATE shopping_lists SET name = $1 WHERE id = $2 AND name <> $1`,
+        ['Monthly Shopping — December 2026', monthlyListId],
+    );
+
+    const existingMonthlyRows = await client.query(
+        `SELECT LOWER(name) AS lower_name FROM shopping_items WHERE "shoppingListId" = $1`,
+        [monthlyListId],
+    );
+    const existingMonthlyNames = new Set(existingMonthlyRows.rows.map((row) => row.lower_name));
+
+    const insertedMonthlyItems = [];
+    for (const [id, name, quantity, isPurchased, status, creator] of DECEMBER_SHOPPING_ITEMS) {
+        if (existingMonthlyNames.has(name.toLowerCase())) {
+            continue;
+        }
+        await insertIgnore(client, 'shopping_items', {
+            id, name, quantity, isPurchased, status,
+            shoppingListId: monthlyListId,
+            addedById: users[creator],
+        }, ['id']);
+        existingMonthlyNames.add(name.toLowerCase());
+        insertedMonthlyItems.push({ id, name, creator });
+    }
+    for (const [id, name, quantity, isPurchased, creator] of RESTOCK_DEMO_ITEMS) {
+        await insertIgnore(client, 'shopping_items', {
+            id, name, quantity, isPurchased, status: 'APPROVED',
+            shoppingListId: IDS.shoppingList,
+            addedById: users[creator],
+        }, ['id']);
+    }
+    const actorNames = {
+        livingOwner: 'Lina Ben Salem', roommate1: 'Yassine Trabelsi',
+        roommate2: 'Mariam Gharbi', roommate3: 'Omar Khelifi',
+    };
+    for (const [id, action, itemName, actor, itemId, listKey, createdAt] of SHOPPING_HISTORY) {
+        await insertIgnore(client, 'shopping_item_history', {
+            id, action, createdAt: new Date(createdAt), actorId: users[actor],
+            actorName: actorNames[actor], itemId,
+            listId: listKey === 'decemberShoppingList' ? monthlyListId : IDS.shoppingList,
+            workspaceId, itemName, details: null,
+        }, ['id']);
+    }
+    return { monthlyListId };
+}
+
 async function getOrCreateUser(client, user, passwordHash) {
     const existing = await client.query(
         'SELECT id FROM users WHERE email = $1 LIMIT 1',
@@ -100,16 +236,16 @@ async function getOrCreateUser(client, user, passwordHash) {
     );
     const id = existing.rows[0]?.id || user.id;
 
-    await upsert(client, 'users', {
+    await insertIgnore(client, 'users', {
         id,
         fullName: user.fullName,
         email: user.email,
         passwordHash,
         phone: user.phone,
         isActive: true,
-    });
+    }, ['id']);
 
-    await upsert(
+    await insertIgnore(
         client,
         'account_settings',
         {
@@ -130,6 +266,7 @@ async function main() {
     if (!process.env.DATABASE_URL) {
         throw new Error('DATABASE_URL is missing. Check backend/.env.');
     }
+    assertSafeDemoDatabase();
 
     const client = new Client({ connectionString: process.env.DATABASE_URL });
     await client.connect();
@@ -137,6 +274,42 @@ async function main() {
 
     try {
         await client.query('BEGIN');
+
+        if (process.argv.includes('--shopping-only')) {
+            const workspace = await client.query(
+                `SELECT id FROM workspaces WHERE id = $1 AND name = 'Demo Shared Home'`,
+                [IDS.livingWorkspace],
+            );
+            if (!workspace.rowCount) throw new Error('Expected existing Demo Shared Home workspace was not found.');
+            const accountRows = await client.query(
+                `SELECT id, email FROM users WHERE email = ANY($1::text[])`,
+                [Object.values(SHOPPING_DEMO_USERS)],
+            );
+            const accountIds = Object.fromEntries(accountRows.rows.map((row) => [row.email, row.id]));
+            const users = Object.fromEntries(Object.entries(SHOPPING_DEMO_USERS).map(([key, email]) => [key, accountIds[email]]));
+            if (Object.values(users).some((id) => !id)) throw new Error('One or more existing Shopping demo accounts are missing.');
+            const memberships = await client.query(
+                `SELECT u.email, r.name AS role, m.status
+                 FROM memberships m JOIN users u ON u.id = m."userId"
+                 JOIN roles r ON r.id = m."roleId"
+                 WHERE m."workspaceId" = $1 AND u.email = ANY($2::text[])`,
+                [IDS.livingWorkspace, Object.values(SHOPPING_DEMO_USERS)],
+            );
+            const roleByEmail = Object.fromEntries(memberships.rows.map((row) => [row.email, row]));
+            for (const [key, email] of Object.entries(SHOPPING_DEMO_USERS)) {
+                const expectedRole = key === 'livingOwner' ? 'OWNER' : 'ROOMMATE';
+                const membership = roleByEmail[email];
+                if (!membership || membership.status !== 'ACTIVE' || membership.role !== expectedRole) {
+                    throw new Error(`Existing ${key} account must have an ACTIVE ${expectedRole} membership in Demo Shared Home.`);
+                }
+            }
+            const { monthlyListId } = await seedShoppingData(client, users);
+            await client.query('COMMIT');
+            console.log(`Shopping demo data seeded safely in local nestora_db (workspace Demo Shared Home, ${workspace.rows[0].id}).`);
+            console.log(`December 2026 monthly list: ${monthlyListId}; existing Restock list: ${IDS.shoppingList}.`);
+            console.log('Accounts: living.owner@nestora.demo (OWNER), roommate1@nestora.demo, roommate2@nestora.demo, roommate3@nestora.demo (ROOMMATE).');
+            return;
+        }
 
         const passwordHash = await bcrypt.hash(DEMO_PASSWORD, PASSWORD_HASH_ROUNDS);
 
@@ -153,6 +326,7 @@ async function main() {
             ['resident1', 'resident1@nestora.demo', 'Nour Haddad', '+21620000007'],
             ['resident2', 'resident2@nestora.demo', 'Karim Jaziri', '+21620000008'],
             ['providerUser', 'provider@nestora.demo', 'Fares Maintenance', '+21620000009'],
+            ['livingProviderUser', 'living.provider@nestora.demo', 'Nadia Home Services', '+21620000010'],
         ];
 
         for (const [key, email, fullName, phone] of userDefinitions) {
@@ -164,7 +338,7 @@ async function main() {
         }
 
         // Two independent workspaces: one household and one residential building.
-        await upsert(client, 'workspaces', {
+        await insertIgnore(client, 'workspaces', {
             id: IDS.livingWorkspace,
             name: 'Demo Shared Home',
             description: 'Demo household for testing Nestora Living.',
@@ -172,8 +346,8 @@ async function main() {
             isDiscoverable: true,
             allowJoinRequests: true,
             allowProviderAssignments: true,
-        });
-        await upsert(client, 'workspaces', {
+        }, ['id']);
+        await insertIgnore(client, 'workspaces', {
             id: IDS.buildingWorkspace,
             name: 'Demo Residence',
             description: 'Demo residential building for testing Nestora Buildings.',
@@ -181,7 +355,7 @@ async function main() {
             isDiscoverable: true,
             allowJoinRequests: true,
             allowProviderAssignments: true,
-        });
+        }, ['id']);
 
         const roleRows = await client.query(
             `SELECT id, name FROM roles WHERE "workspaceId" IS NULL
@@ -194,6 +368,25 @@ async function main() {
             }
         }
 
+        await client.query(
+            `INSERT INTO roles (id, name, description, "isCustom", "workspaceId")
+             VALUES ($1, 'PROVIDER', 'Living household service provider', false, $2)
+             ON CONFLICT ("workspaceId", name) DO NOTHING`,
+            [IDS.livingProviderRole, IDS.livingWorkspace],
+        );
+        const livingProviderRole = (await client.query(
+            `SELECT id FROM roles WHERE "workspaceId" = $1 AND name = 'PROVIDER'`,
+            [IDS.livingWorkspace],
+        )).rows[0];
+        const livingProviderPermissions = await client.query(
+            `SELECT id FROM permissions WHERE code = ANY($1::text[])`,
+            [['living:maintenance:view_assigned', 'living:maintenance:update_assigned']],
+        );
+        await client.query(`DELETE FROM "_PermissionToRole" WHERE "B" = $1`, [livingProviderRole.id]);
+        for (const permission of livingProviderPermissions.rows) {
+            await insertIgnore(client, '_PermissionToRole', { A: permission.id, B: livingProviderRole.id }, ['A', 'B']);
+        }
+
         const memberships = [
             [users.livingOwner, IDS.livingWorkspace, roles.OWNER],
             [users.roommate1, IDS.livingWorkspace, roles.ROOMMATE],
@@ -204,6 +397,7 @@ async function main() {
             [users.resident1, IDS.buildingWorkspace, roles.RESIDENT],
             [users.resident2, IDS.buildingWorkspace, roles.RESIDENT],
             [users.providerUser, IDS.buildingWorkspace, roles.PROVIDER],
+            [users.livingProviderUser, IDS.livingWorkspace, livingProviderRole.id],
         ];
 
         for (const [userId, workspaceId, roleId] of memberships) {
@@ -234,7 +428,7 @@ async function main() {
             workspaceId: IDS.buildingWorkspace,
             address: '24 Avenue de la République',
             city: 'Tunis',
-            numberOfFloors: 4,
+            numberOfFloors: 10,
         }, ['workspaceId']);
 
         // LIVING: expenses, shares, debts and an internal settlement.
@@ -277,15 +471,19 @@ async function main() {
         const debtId2 = 'd0000000-0000-4000-8000-000000000002';
         await upsert(client, 'debts', {
             id: debtId1,
+            householdId: IDS.livingWorkspace,
+            source: 'EXPENSE',
             amount: '60.00',
             remainingAmount: '60.00',
-            status: 'UNPAID',
+            status: 'PENDING',
             expenseId: IDS.householdExpense1,
             debtorId: users.roommate2,
             creditorId: users.livingOwner,
         });
         await upsert(client, 'debts', {
             id: debtId2,
+            householdId: IDS.livingWorkspace,
+            source: 'EXPENSE',
             amount: '30.00',
             remainingAmount: '15.00',
             status: 'PARTIALLY_PAID',
@@ -343,6 +541,7 @@ async function main() {
                 shoppingListId: IDS.shoppingList, addedById,
             });
         }
+        await seedShoppingData(client, users);
 
         await upsert(client, 'household_bills', {
             id: IDS.bill1, name: 'Electricity', amount: '85.00',
@@ -392,36 +591,55 @@ async function main() {
         });
 
         // BUILDINGS: apartments, owners and residents.
-        await upsert(client, 'apartments', {
-            id: IDS.apartment1, number: 'A1', floor: 1, area: '85.00',
+        await insertIgnore(client, 'apartments', {
+            id: IDS.apartment1, number: '101', floor: 1, area: '85.00',
             description: 'Two-bedroom apartment.',
             buildingId: IDS.buildingWorkspace,
-        });
-        await upsert(client, 'apartments', {
-            id: IDS.apartment2, number: 'B2', floor: 2, area: '105.00',
+        }, ['id']);
+        await insertIgnore(client, 'apartments', {
+            id: IDS.apartment2, number: '201', floor: 2, area: '105.00',
             description: 'Three-bedroom apartment with balcony.',
             buildingId: IDS.buildingWorkspace,
-        });
+        }, ['id']);
+
+        for (let floor = 1; floor <= 10; floor += 1) {
+            for (let apartment = 1; apartment <= 4; apartment += 1) {
+                const number = `${floor}${String(apartment).padStart(2, '0')}`;
+                const id = floor === 1 && apartment === 1
+                    ? IDS.apartment1
+                    : floor === 2 && apartment === 1
+                        ? IDS.apartment2
+                        : `4${String(floor).padStart(3, '0')}0000-0000-4000-8000-${String(apartment).padStart(12, '0')}`;
+                await insertIgnore(client, 'apartments', {
+                    id,
+                    number,
+                    floor,
+                    area: '85.00',
+                    description: `Floor ${floor} apartment ${apartment}.`,
+                    buildingId: IDS.buildingWorkspace,
+                }, ['id']);
+            }
+        }
 
         const ownerships = [
-            ['f0000000-0000-4000-8000-000000000001', IDS.apartment1, users.buildingOwner, '100.00'],
-            ['f0000000-0000-4000-8000-000000000002', IDS.apartment2, users.resident2, '100.00'],
+            ['f0000000-0000-4000-8000-000000000001', IDS.apartment1, users.buildingOwner],
+            ['f0000000-0000-4000-8000-000000000002', IDS.apartment2, users.resident2],
         ];
-        for (const [id, apartmentId, userId, ownershipPercentage] of ownerships) {
-            await upsert(client, 'apartment_ownerships', {
+        for (const [id, apartmentId, userId] of ownerships) {
+            await insertIgnore(client, 'apartment_ownerships', {
                 id, apartmentId, userId, startDate: dateOffset(-300),
-                endDate: null, ownershipPercentage,
-            });
+                endDate: null,
+            }, ['id']);
         }
         const residencies = [
             ['f1000000-0000-4000-8000-000000000001', IDS.apartment1, users.resident1, true],
             ['f1000000-0000-4000-8000-000000000002', IDS.apartment2, users.resident2, true],
         ];
         for (const [id, apartmentId, userId, isPrimary] of residencies) {
-            await upsert(client, 'residencies', {
+            await insertIgnore(client, 'residencies', {
                 id, apartmentId, userId, startDate: dateOffset(-180),
                 endDate: null, isPrimary,
-            });
+            }, ['id']);
         }
 
         // BUILDINGS: expenses, contributions and recorded payments.
@@ -445,12 +663,24 @@ async function main() {
             status: 'PENDING',
             buildingId: IDS.buildingWorkspace,
         });
+        await upsert(client, 'building_expenses', {
+            id: IDS.buildingMonthlyDuesExpense,
+            title: 'Monthly building dues',
+            description: 'Demo monthly apartment assessment in Tunisian dinars.',
+            amount: '285.00',
+            category: 'Monthly Dues',
+            expenseDate: dateOffset(-1),
+            status: 'PENDING',
+            buildingId: IDS.buildingWorkspace,
+        });
 
         const contributions = [
             ['f2000000-0000-4000-8000-000000000001', IDS.buildingExpense1, IDS.apartment1, '200.00', '100.00', '100.00', 'PARTIALLY_PAID'],
             ['f2000000-0000-4000-8000-000000000002', IDS.buildingExpense1, IDS.apartment2, '200.00', '0.00', '200.00', 'UNPAID'],
             ['f2000000-0000-4000-8000-000000000003', IDS.buildingExpense2, IDS.apartment1, '80.00', '80.00', '0.00', 'PAID'],
             ['f2000000-0000-4000-8000-000000000004', IDS.buildingExpense2, IDS.apartment2, '80.00', '0.00', '80.00', 'UNPAID'],
+            ['f2000000-0000-4000-8000-000000000005', IDS.buildingMonthlyDuesExpense, IDS.apartment1, '135.00', '0.00', '135.00', 'UNPAID'],
+            ['f2000000-0000-4000-8000-000000000006', IDS.buildingMonthlyDuesExpense, IDS.apartment2, '150.00', '0.00', '150.00', 'UNPAID'],
         ];
         for (const [id, expenseId, apartmentId, amount, paidAmount, remainingAmount, status] of contributions) {
             await upsert(client, 'contributions', {
@@ -476,14 +706,77 @@ async function main() {
         });
 
         // BUILDINGS: maintenance, provider interventions, announcements/documents.
-        await upsert(client, 'service_providers', {
+        await insertIgnore(client, 'service_providers', {
             id: IDS.provider,
             companyName: 'FixIt Services',
             contactName: 'Fares Maintenance',
             phone: '+21620000009',
             email: 'provider@nestora.demo',
-        });
-        await upsert(client, 'maintenance_requests', {
+            userId: users.providerUser,
+        }, ['id']);
+
+        await insertIgnore(client, 'provider_profiles', {
+            id: IDS.buildingProviderProfile,
+            userId: users.providerUser,
+            displayName: 'Fares Maintenance',
+            companyName: 'FixIt Services',
+            contactName: 'Fares Maintenance',
+            phone: '+21620000009',
+            serviceCategories: ['ELECTRICAL', 'ELEVATOR', 'GENERAL'],
+            description: 'Demo Building maintenance provider',
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        }, ['id']);
+        await insertIgnore(client, 'provider_assignments', {
+            id: IDS.buildingProviderAssignment,
+            providerProfileId: IDS.buildingProviderProfile,
+            workspaceId: IDS.buildingWorkspace,
+            status: 'APPROVED',
+            requestMessage: 'Existing seeded Building provider relationship',
+            reviewerId: users.buildingOwner,
+            reviewedAt: new Date(),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        }, ['id']);
+        await insertIgnore(client, 'provider_assignment_events', {
+            id: 'a3000000-0000-4000-8000-000000000002',
+            assignmentId: IDS.buildingProviderAssignment,
+            actorId: users.buildingOwner,
+            status: 'APPROVED',
+        }, ['id']);
+
+        await insertIgnore(client, 'provider_profiles', {
+            id: IDS.livingProviderProfile,
+            userId: users.livingProviderUser,
+            displayName: 'Nadia Home Services',
+            companyName: 'Nadia Home Services',
+            contactName: 'Nadia Home Services',
+            phone: '+21620000010',
+            serviceCategories: ['PLUMBING', 'ELECTRICAL', 'GENERAL'],
+            description: 'Demo Living household maintenance provider',
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        }, ['id']);
+        await insertIgnore(client, 'provider_assignments', {
+            id: IDS.livingProviderAssignment,
+            providerProfileId: IDS.livingProviderProfile,
+            workspaceId: IDS.livingWorkspace,
+            status: 'APPROVED',
+            requestMessage: 'Seeded Living provider assignment',
+            reviewerId: users.livingOwner,
+            reviewedAt: new Date(),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        }, ['id']);
+        await insertIgnore(client, 'provider_assignment_events', {
+            id: 'a3000000-0000-4000-8000-000000000001',
+            assignmentId: IDS.livingProviderAssignment,
+            actorId: users.livingOwner,
+            status: 'APPROVED',
+        }, ['id']);
+        await insertIgnore(client, 'maintenance_requests', {
             id: IDS.maintenance1,
             title: 'Elevator making unusual noise',
             description: 'Residents reported a repeated noise between floors 1 and 2.',
@@ -494,8 +787,8 @@ async function main() {
             buildingId: IDS.buildingWorkspace,
             apartmentId: null,
             userId: users.resident1,
-        });
-        await upsert(client, 'maintenance_requests', {
+        }, ['id']);
+        await insertIgnore(client, 'maintenance_requests', {
             id: IDS.maintenance2,
             title: 'Water leak in apartment bathroom',
             description: 'A small leak needs inspection.',
@@ -506,8 +799,8 @@ async function main() {
             buildingId: IDS.buildingWorkspace,
             apartmentId: IDS.apartment2,
             userId: users.resident2,
-        });
-        await upsert(client, 'interventions', {
+        }, ['id']);
+        await insertIgnore(client, 'interventions', {
             id: IDS.intervention,
             instructions: 'Inspect the elevator motor and submit a maintenance report.',
             plannedDate: dateOffset(1),
@@ -516,7 +809,103 @@ async function main() {
             completedAt: null,
             maintenanceRequestId: IDS.maintenance1,
             serviceProviderId: IDS.provider,
-        });
+        }, ['id']);
+
+        // Add deterministic workflow examples without overwriting a resident's edits.
+        // These rows use insertIgnore so rerunning the demo seed preserves status and history.
+        const dispatchExamples = [
+            {
+                requestId: IDS.maintenanceAccepted,
+                title: 'Entrance lighting repair scheduled',
+                description: 'Replace the failed light fixture by the main entrance.',
+                category: 'ELECTRICAL',
+                priority: 'MEDIUM',
+                status: 'ACCEPTED',
+                locationLabel: 'Entrance',
+                createdAt: dateTimeOffset(-3, 9),
+                interventionId: IDS.interventionAccepted,
+                instructions: 'Replace the entrance fixture and verify the timer.',
+                interventionStatus: 'SCHEDULED',
+                progress: 0,
+                plannedDate: dateOffset(2),
+            },
+            {
+                requestId: IDS.maintenanceAwaitingConfirmation,
+                title: 'Stairwell leak repair awaiting review',
+                description: 'The shared stairwell pipe repair is complete and awaits management confirmation.',
+                category: 'PLUMBING',
+                priority: 'HIGH',
+                status: 'IN_PROGRESS',
+                locationLabel: 'Stairs',
+                createdAt: dateTimeOffset(-6, 11),
+                interventionId: IDS.interventionAwaitingConfirmation,
+                instructions: 'Repair the shared stairwell pipe and document the work.',
+                interventionStatus: 'COMPLETED',
+                progress: 100,
+                plannedDate: dateOffset(-1),
+            },
+            {
+                requestId: IDS.maintenanceCompleted,
+                title: 'Roof drain cleared',
+                description: 'The blocked shared roof drain was cleared and checked.',
+                category: 'MAINTENANCE',
+                priority: 'MEDIUM',
+                status: 'COMPLETED',
+                locationLabel: 'Roof',
+                createdAt: dateTimeOffset(-10, 8),
+                interventionId: IDS.interventionCompleted,
+                instructions: 'Clear debris from the roof drain and confirm water flow.',
+                interventionStatus: 'COMPLETED',
+                progress: 100,
+                plannedDate: dateOffset(-8),
+            },
+        ];
+        let dispatchHistoryId = 1;
+        for (const example of dispatchExamples) {
+            await insertIgnore(client, 'maintenance_requests', {
+                id: example.requestId,
+                title: example.title,
+                description: example.description,
+                category: example.category,
+                locationLabel: example.locationLabel,
+                priority: example.priority,
+                status: example.status,
+                createdAt: example.createdAt,
+                buildingId: IDS.buildingWorkspace,
+                apartmentId: null,
+                userId: users.resident1,
+            }, ['id']);
+            await insertIgnore(client, 'interventions', {
+                id: example.interventionId,
+                instructions: example.instructions,
+                plannedDate: example.plannedDate,
+                status: example.interventionStatus,
+                progress: example.progress,
+                completedAt: example.interventionStatus === 'COMPLETED' ? example.plannedDate : null,
+                maintenanceRequestId: example.requestId,
+                serviceProviderId: IDS.provider,
+            }, ['id']);
+            await insertIgnore(client, 'audit_logs', {
+                id: `a5000000-0000-4000-8000-${String(dispatchHistoryId++).padStart(12, '0')}`,
+                action: example.status === 'ACCEPTED' ? 'MAINTENANCE_STATUS_PENDING_TO_ACCEPTED'
+                    : example.status === 'COMPLETED' ? 'MAINTENANCE_STATUS_IN_PROGRESS_TO_COMPLETED'
+                    : 'MAINTENANCE_STATUS_ACCEPTED_TO_IN_PROGRESS',
+                entityType: 'MAINTENANCE_REQUEST',
+                entityId: example.requestId,
+                createdAt: example.createdAt,
+                userId: users.buildingOwner,
+                workspaceId: IDS.buildingWorkspace,
+            }, ['id']);
+            await insertIgnore(client, 'audit_logs', {
+                id: `a5000000-0000-4000-8000-${String(dispatchHistoryId++).padStart(12, '0')}`,
+                action: example.interventionStatus === 'COMPLETED' ? 'INTERVENTION_STATUS_IN_PROGRESS_TO_COMPLETED' : 'INTERVENTION_ASSIGNED',
+                entityType: 'INTERVENTION',
+                entityId: example.interventionId,
+                createdAt: example.plannedDate,
+                userId: example.interventionStatus === 'COMPLETED' ? users.providerUser : users.buildingOwner,
+                workspaceId: IDS.buildingWorkspace,
+            }, ['id']);
+        }
 
         await upsert(client, 'announcements', {
             id: 'f4000000-0000-4000-8000-000000000001',
@@ -858,6 +1247,7 @@ async function main() {
             status: 'SUBMITTED',
             createdAt: dateTimeOffset(-2, 14),
             updatedAt: dateTimeOffset(-2, 14),
+            providerAssignmentId: IDS.livingProviderAssignment,
         });
 
         await upsert(client, 'household_maintenance', {
@@ -964,6 +1354,7 @@ async function main() {
         for (const [, email, fullName] of userDefinitions) {
             console.log(`- ${email}  |  ${fullName}`);
         }
+        console.log('Living Provider account: living.provider@nestora.demo (assigned to Demo Shared Home)');
         console.log('\nWorkspaces:');
         console.log('- Demo Shared Home (Living)');
         console.log('- Demo Residence (Buildings)');

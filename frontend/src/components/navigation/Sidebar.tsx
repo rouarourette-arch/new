@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
   Home,
   Building2,
@@ -23,7 +23,6 @@ import {
   Server,
   Layers,
   Bell,
-  SlidersHorizontal,
   ChevronDown,
   ChevronRight,
   UserCheck,
@@ -33,6 +32,8 @@ import {
   Briefcase,
   MessageSquare,
   MessageCircle,
+  Star,
+  History,
 } from 'lucide-react';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { useData } from '../../contexts/DataContext';
@@ -46,12 +47,16 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigation }) => {
   const { activeWorkspace, proposedActions, notifications, currentUser } = useData();
+  const location = useLocation();
   const isPlatformAdmin = currentUser?.isPlatformAdmin === true;
   const hasPermission = (permission: string) => hasWorkspacePermission(activeWorkspace, permission);
   const canManageBuilding = hasPermission('workspace:edit');
-  const canSeeFinancialReports = hasPermission('reports:export');
+  const canSeeFinancialReports = hasPermission('reports:export')
+    || (activeWorkspace?.type === 'BUILDING' && activeWorkspace?.role?.toUpperCase() === 'RESIDENT');
   const canManageMembers = hasPermission('members:view');
   const canSeeAuditLogs = hasPermission('workspace:view');
+  const canSeeOwnerSharedCore = isPlatformAdmin || ['OWNER', 'WORKSPACE_OWNER'].includes(activeWorkspace?.role?.toUpperCase() ?? '');
+  const isProviderAccount = activeWorkspace?.role?.toUpperCase() === 'PROVIDER' || currentUser?.role?.toUpperCase() === 'PROVIDER';
 
   // Collapsible sections
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
@@ -59,7 +64,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
     buildings: true,
     intelligence: true,
     admin: isPlatformAdmin, // auto-open only for platform admins
-    core: true,
   });
 
   const toggleSection = (sec: string) => {
@@ -79,7 +83,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
   const AppNavLink: React.FC<{ to: string; end?: boolean; children: React.ReactNode; className?: unknown }> = ({ to, end, children }) => {
     const allowed = canShowSidebarPath(to, { workspace: activeWorkspace, isPlatformAdmin, hasProviderContext: providerNavigation.available });
     if (!allowed) return null;
-    return <NavLink to={to} end={end} className={navLinkClass}>{children}</NavLink>;
+    const anchor = to.includes('#') ? to.slice(to.indexOf('#')) : null;
+    return <NavLink to={to} end={end ?? Boolean(anchor)} className={({ isActive }) => navLinkClass({ isActive: isActive && (anchor ? location.hash === anchor : to === '/app/provider' ? !location.hash : true) })}>{children}</NavLink>;
   };
 
   return (
@@ -110,32 +115,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
 
         {/* ── PROVIDER: minimal nav — only their interventions ── */}
-        {providerNavigation.available && (
-          <div>
-            <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4] flex items-center gap-1.5">
-              <Briefcase className="w-3.5 h-3.5 text-[#234B3A] dark:text-[#8FAF9A]" />
-              <span>Service Provider</span>
-            </div>
-            <div className="mt-1.5 space-y-0.5" onClick={onCloseMobile}>
-              <AppNavLink to="/app/provider" className={navLinkClass}>
-                <Wrench className="w-4 h-4 shrink-0" />
-                <span>Provider Workspace</span>
-              </AppNavLink>
-              <AppNavLink to="/app/provider/setup" className={navLinkClass}>
-                <UserCheck className="w-4 h-4 shrink-0" />
-                <span>Provider Profile</span>
-              </AppNavLink>
-              <AppNavLink to="/app/provider/discovery" className={navLinkClass}>
-                <Briefcase className="w-4 h-4 shrink-0" />
-                <span>Find Building Assignments</span>
-              </AppNavLink>
-              {providerNavigation.status === 'error' && <p role="alert" className="px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">Some provider details could not be verified. <button type="button" className="font-semibold underline" onClick={providerNavigation.retry}>Retry</button></p>}
-            </div>
-          </div>
+        {providerNavigation.available && isProviderAccount && (
+          <nav aria-label="Provider navigation" className="space-y-4" onClick={onCloseMobile}>
+            <div><p className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4]">Overview</p><div className="mt-1 space-y-0.5"><AppNavLink to="/app/provider" end className={navLinkClass}><Home className="h-4 w-4 shrink-0" /><span>Dashboard</span></AppNavLink></div></div>
+            <div><p className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4]">My Work</p><div className="mt-1 space-y-0.5">
+              <AppNavLink to="/app/provider/assigned-work" end className={navLinkClass}><Wrench className="h-4 w-4 shrink-0" /><span>Assigned Work</span></AppNavLink>
+              <AppNavLink to="/app/provider/history" className={navLinkClass}><History className="h-4 w-4 shrink-0" /><span>Work History</span></AppNavLink>
+            </div></div>
+            <div><p className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4]">My Profile</p><div className="mt-1 space-y-0.5"><AppNavLink to="/app/provider/setup" className={navLinkClass}><UserCheck className="h-4 w-4 shrink-0" /><span>My Profile</span></AppNavLink><AppNavLink to="/app/provider/ratings" className={navLinkClass}><Star className="h-4 w-4 shrink-0" /><span>Ratings &amp; Reviews</span></AppNavLink></div></div>
+            <div><p className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4]">Communication</p><div className="mt-1 space-y-0.5"><AppNavLink to="/app/notifications" className={navLinkClass}><Bell className="h-4 w-4 shrink-0" /><span>Notifications</span>{unreadNotificationsCount > 0 && <span className="ml-auto rounded-full bg-[#E7EFE8] px-1.5 text-[10px] font-bold text-[#234B3A] dark:bg-[#354A3D] dark:text-[#B1C9B6]">{unreadNotificationsCount}</span>}</AppNavLink></div></div>
+            {providerNavigation.status === 'error' && <p role="alert" className="px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">Some provider details could not be verified. <button type="button" className="font-semibold underline" onClick={providerNavigation.retry}>Retry</button></p>}
+          </nav>
         )}
 
         {/* ── NESTORA LIVING SECTION ── */}
-        {activeWorkspace?.type === 'LIVING' && (
+        {!isProviderAccount && activeWorkspace?.type === 'LIVING' && (
           <div>
             <button
               onClick={() => toggleSection('living')}
@@ -249,7 +243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
         )}
 
         {/* ── NESTORA BUILDINGS SECTION ── */}
-        {activeWorkspace?.type === 'BUILDING' && (
+        {!isProviderAccount && activeWorkspace?.type === 'BUILDING' && (
           <div>
             <button
               onClick={() => toggleSection('buildings')}
@@ -280,7 +274,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
                 </AppNavLink>
 
                 {/* Residents — management only */}
-                {canManageMembers && (
+                {activeWorkspace?.permissions?.includes('members:view') && (
                   <AppNavLink to="/app/buildings/residents" className={navLinkClass}>
                     <UserCheck className="w-4 h-4 shrink-0" />
                     <span>Residents & Owners</span>
@@ -342,7 +336,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
         )}
 
         {/* ── NESTORA INTELLIGENCE SECTION — hidden from PROVIDER ── */}
-        {activeWorkspace && (
+        {!isProviderAccount && activeWorkspace && (
           <div>
             <button
               onClick={() => toggleSection('intelligence')}
@@ -373,7 +367,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
         )}
 
         {/* ── PLATFORM ADMINISTRATION — PLATFORM_ADMIN only ── */}
-        {isPlatformAdmin && (
+        {!isProviderAccount && isPlatformAdmin && (
           <div>
             <button
               onClick={() => toggleSection('admin')}
@@ -410,31 +404,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
         )}
 
         {/* ── SHARED CORE & SETTINGS ── */}
-        <div>
-          <button
-            onClick={() => toggleSection('core')}
-            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#78847C] dark:text-[#B1BDB4] hover:text-[#202B25] dark:hover:text-[#F1F4F0] transition-colors"
-          >
-            <div className="flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#234B3A] dark:text-[#8FAF9A]" />
-              <span>Shared Core</span>
-            </div>
-            {openSections.core ? (
-              <ChevronDown className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {openSections.core && (
-            <div className="mt-1.5 space-y-0.5" onClick={onCloseMobile}>
-              <AppNavLink to="/app/workspaces" className={navLinkClass}>
+        {!isProviderAccount && <div className="space-y-0.5" onClick={onCloseMobile}>
+              {canSeeOwnerSharedCore && <AppNavLink to="/app/workspaces" className={navLinkClass}>
                 <Layers className="w-4 h-4 shrink-0" />
                 <span>Workspaces Hub</span>
-              </AppNavLink>
+              </AppNavLink>}
 
               {/* Members & Roles — management only */}
-              {canManageMembers && (
+              {canSeeOwnerSharedCore && canManageMembers && (
                 <AppNavLink to="/app/workspace/members" className={navLinkClass}>
                   <Users className="w-4 h-4 shrink-0" />
                   <span>Members & Roles</span>
@@ -452,7 +429,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
               </AppNavLink>
 
               {/* Audit Logs — admin & owner only */}
-              {canSeeAuditLogs && (
+              {canSeeOwnerSharedCore && canSeeAuditLogs && (
                 <AppNavLink to="/app/audit-logs" className={navLinkClass}>
                   <Lock className="w-4 h-4 shrink-0" />
                   <span>Audit & Forensic Logs</span>
@@ -463,9 +440,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, providerNavigat
                 <UserCircle className="w-4 h-4 shrink-0" />
                 <span>Profile & Account</span>
               </AppNavLink>
-            </div>
-          )}
-        </div>
+        </div>}
       </div>
 
       <div className="p-3 border-t border-[#E3EAE4] dark:border-[#354A3D] bg-[#F3F5F2]/40 dark:bg-[#18231E]/40">

@@ -2,11 +2,13 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -106,6 +108,7 @@ export class ExpensesController {
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
     @CurrentUser() user: { id: string; isPlatformAdmin: boolean },
+    @Req() request: { workspacePermissions?: string[] },
     @Body() dto: UpdateExpenseDto,
   ) {
     const expense = await this.expensesService.update(
@@ -113,7 +116,8 @@ export class ExpensesController {
       id,
       user.id,
       dto,
-      user.isPlatformAdmin,
+      user.isPlatformAdmin ||
+        request.workspacePermissions?.includes('expenses:edit_all') === true,
     );
     return { expense };
   }
@@ -129,12 +133,15 @@ export class ExpensesController {
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
     @CurrentUser() user: { id: string; isPlatformAdmin: boolean },
+    @Req() request: { workspaceRole?: string },
   ) {
+    if (request.workspaceRole !== 'OWNER') {
+      throw new ForbiddenException('Only the household owner can delete expenses');
+    }
     return this.expensesService.delete(
       workspaceId,
       id,
       user.id,
-      user.isPlatformAdmin,
     );
   }
 }

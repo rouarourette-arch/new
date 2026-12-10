@@ -23,5 +23,15 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsBoolean()
   pushNotifications?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Enable bill due and overdue reminders' })
+  @IsOptional()
+  @IsBoolean()
+  billReminders?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Enable or disable household reminder notifications' })
+  @IsOptional()
+  @IsBoolean()
+  reminderNotifications?: boolean;
 }
 

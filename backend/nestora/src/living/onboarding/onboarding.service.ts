@@ -1,12 +1,21 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateOnboardingItemDto, UpdateOnboardingItemDto } from './dto/onboarding.dto.js';
+import { ContributionActionType } from '../../../../generated/prisma/client.js';
+import { ContributionPointsService } from '../contribution-points/contribution-points.service.js';
 
 @Injectable()
 export class OnboardingService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly pointsService: ContributionPointsService;
 
-  async create(householdId: string, dto: CreateOnboardingItemDto) {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() contributionPoints?: ContributionPointsService,
+  ) {
+    this.pointsService = contributionPoints ?? new ContributionPointsService(prisma);
+  }
+
+  async create(householdId: string, dto: CreateOnboardingItemDto, userId: string) {
     const item = await this.prisma.onboardingItem.create({
       data: {
         householdId,
@@ -23,6 +32,8 @@ export class OnboardingService {
         completedBy: { select: { id: true, fullName: true, avatar: true } },
       },
     });
+
+    await this.prisma.auditLog.create({ data: { action: 'ROOMMATE_ONBOARDING_CREATED', entityType: 'ONBOARDING_ITEM', entityId: item.id, userId, workspaceId: householdId } });
 
     return item;
   }
@@ -68,7 +79,7 @@ export class OnboardingService {
       completedById = null;
     }
 
-    return this.prisma.onboardingItem.update({
+    const updated = await this.prisma.onboardingItem.update({
       where: { id },
       data: {
         ...(dto.roommateName !== undefined && { roommateName: dto.roommateName.trim() }),
@@ -89,6 +100,18 @@ export class OnboardingService {
         completedBy: { select: { id: true, fullName: true, avatar: true } },
       },
     });
+    if (currentUserId) await this.prisma.auditLog.create({ data: { action: dto.checklistStatus === 'COMPLETED' ? 'ROOMMATE_ONBOARDING_COMPLETED' : 'ROOMMATE_ONBOARDING_UPDATED', entityType: 'ONBOARDING_ITEM', entityId: id, userId: currentUserId, workspaceId: householdId } });
+    if (dto.checklistStatus === 'COMPLETED' && existing.checklistStatus !== 'COMPLETED' && currentUserId) {
+      await this.pointsService.awardContribution({
+        householdId,
+        userId: currentUserId,
+        actionType: ContributionActionType.ONBOARDING_ITEM_COMPLETED,
+        entityType: 'ONBOARDING_ITEM',
+        entityId: id,
+        idempotencyKey: `ONBOARDING_COMPLETED:${id}`,
+      });
+    }
+    return updated;
   }
 
   async toggleStatus(householdId: string, id: string, currentUserId?: string) {
@@ -103,9 +126,10 @@ export class OnboardingService {
     );
   }
 
-  async delete(householdId: string, id: string) {
+  async delete(householdId: string, id: string, userId: string) {
     await this.findOne(householdId, id);
     await this.prisma.onboardingItem.delete({ where: { id } });
+    await this.prisma.auditLog.create({ data: { action: 'ROOMMATE_ONBOARDING_DELETED', entityType: 'ONBOARDING_ITEM', entityId: id, userId, workspaceId: householdId } });
     return { success: true, message: `Onboarding item ${id} removed` };
   }
 }

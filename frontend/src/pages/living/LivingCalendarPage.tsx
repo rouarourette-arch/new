@@ -19,9 +19,19 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
-import { Input, Select } from '../../components/ui/Input';
+import { Input } from '../../components/ui/Input';
 import { Tabs } from '../../components/ui/Tabs';
 import { useData } from '../../contexts/DataContext';
+import { hasWorkspacePermission } from '../../services/workspaceNavigation';
+import { formatTnd } from '../../services/currency';
+
+const toDateTimeInput = (value?: string | null) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+};
 
 export const LivingCalendarPage: React.FC = () => {
   const {
@@ -33,12 +43,17 @@ export const LivingCalendarPage: React.FC = () => {
     bills,
     reservations,
     activeWorkspace,
-    currentUser,
+    workspaceResourceStates,
+    isWorkspaceDataLoading,
   } = useData();
 
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
-  const [currentDate, setCurrentDate] = useState<Date>(new Date(2026, 10, 20)); // Nov 2026
+  const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const canManageCalendar = hasWorkspacePermission(activeWorkspace, 'calendar:manage') || hasWorkspacePermission(activeWorkspace, '*');
+  const calendarResource = workspaceResourceStates.calendarEvents;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<any | null>(null);
@@ -46,14 +61,15 @@ export const LivingCalendarPage: React.FC = () => {
   // Form State
   const [title, setTitle] = useState('');
   const [location, setLocation] = useState('Household');
-  const [startDate, setStartDate] = useState('2026-11-20T10:00');
-  const [endDate, setEndDate] = useState('2026-11-20T12:00');
+  const [startDate, setStartDate] = useState(() => toDateTimeInput(new Date().toISOString()));
+  const [endDate, setEndDate] = useState(() => toDateTimeInput(new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()));
   const [description, setDescription] = useState('');
 
   // Date Navigation handlers
   const handlePrev = () => {
     const next = new Date(currentDate);
     if (viewMode === 'month') {
+      next.setDate(1);
       next.setMonth(next.getMonth() - 1);
     } else if (viewMode === 'week') {
       next.setDate(next.getDate() - 7);
@@ -66,6 +82,7 @@ export const LivingCalendarPage: React.FC = () => {
   const handleNext = () => {
     const next = new Date(currentDate);
     if (viewMode === 'month') {
+      next.setDate(1);
       next.setMonth(next.getMonth() + 1);
     } else if (viewMode === 'week') {
       next.setDate(next.getDate() + 7);
@@ -76,28 +93,37 @@ export const LivingCalendarPage: React.FC = () => {
   };
 
   const handleToday = () => {
-    setCurrentDate(new Date(2026, 10, 20));
+    setCurrentDate(new Date());
   };
 
   const monthYearLabel = useMemo(() => {
     return currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
   }, [currentDate]);
+  const todayKey = (() => {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  })();
 
   // Unified items
   const unifiedEvents = useMemo(() => {
     return [
-      ...calendarEvents.map((e) => ({
-        id: e.id,
-        rawId: e.id,
-        title: e.title,
-        date: e.date || '2026-11-20',
-        time: e.time || '10:00',
-        type: 'EVENT',
-        location: e.location || 'Location not provided',
-        description: e.description,
-        organizer: e.organizer || 'Roommate',
-        isDbEvent: true,
-      })),
+      ...calendarEvents.map((e) => {
+        const localStart = toDateTimeInput(e.startDate);
+        return {
+          id: e.id,
+          rawId: e.id,
+          title: e.title,
+          date: localStart ? localStart.slice(0, 10) : e.date || '',
+          time: localStart ? localStart.slice(11, 16) : e.time || '10:00',
+          startDate: e.startDate,
+          endDate: e.endDate,
+          type: 'EVENT',
+          location: e.location || 'Location not provided',
+          description: e.description,
+          organizer: e.organizer || 'Roommate',
+          isDbEvent: true,
+        };
+      }),
       ...tasks
         .filter((t) => t.dueDate)
         .map((t) => ({
@@ -117,7 +143,7 @@ export const LivingCalendarPage: React.FC = () => {
         .map((b) => ({
           id: `bill_${b.id}`,
           rawId: b.id,
-          title: `Bill Due: ${b.title} ($${b.amount})`,
+          title: `Bill Due: ${b.title} (${formatTnd(b.amount)})`,
           date: b.dueDate,
           time: 'Deadline',
           type: 'BILL',
@@ -132,7 +158,7 @@ export const LivingCalendarPage: React.FC = () => {
           id: `res_${r.id}`,
           rawId: r.id,
           title: `Space Booking: ${r.title}`,
-          date: r.startTime ? r.startTime.slice(0, 10) : '2026-11-20',
+          date: r.startTime ? r.startTime.slice(0, 10) : '',
           time: r.startTime ? r.startTime.slice(11, 16) : '18:00',
           type: 'RESERVATION',
           location: r.facility?.name || 'Facility not provided',
@@ -149,11 +175,32 @@ export const LivingCalendarPage: React.FC = () => {
     });
   }, [unifiedEvents, selectedType]);
 
+  const visibleEvents = useMemo(() => {
+    const selectedDay = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate());
+    const start = new Date(selectedDay);
+    const end = new Date(selectedDay);
+    if (viewMode === 'week') {
+      start.setDate(start.getDate() - start.getDay());
+      end.setTime(start.getTime());
+      end.setDate(end.getDate() + 6);
+    }
+    const from = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+    const to = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+    return filtered.filter((event) => {
+      const day = event.date?.slice(0, 10);
+      if (!day) return false;
+      if (viewMode === 'day') return day === from;
+      if (viewMode === 'week') return day >= from && day <= to;
+      return day.startsWith(`${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`);
+    });
+  }, [filtered, currentDate, viewMode]);
+
   const openCreateModal = (presetDate?: string) => {
+    setActionError(null);
     setEditingEvent(null);
     setTitle('');
     setLocation('Household');
-    const d = presetDate || currentDate.toISOString().slice(0, 10);
+    const d = presetDate || `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
     setStartDate(`${d}T10:00`);
     setEndDate(`${d}T12:00`);
     setDescription('');
@@ -161,45 +208,54 @@ export const LivingCalendarPage: React.FC = () => {
   };
 
   const openEditModal = (item: any) => {
-    if (!item.isDbEvent) return;
+    if (!item.isDbEvent || !canManageCalendar) return;
+    setActionError(null);
     setEditingEvent(item);
     setTitle(item.title);
     setLocation(item.location || '');
-    setStartDate(`${item.date}T${item.time}`);
-    setEndDate(`${item.date}T12:00`);
+    setStartDate(toDateTimeInput(item.startDate));
+    setEndDate(toDateTimeInput(item.endDate));
     setDescription(item.description || '');
     setIsModalOpen(true);
   };
 
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !startDate) return;
-
-    if (editingEvent) {
-      await updateCalendarEvent?.(editingEvent.rawId, {
-        title: title.trim(),
-        location: location.trim(),
-        startDate: new Date(startDate).toISOString(),
-        endDate: new Date(endDate).toISOString(),
-        description: description.trim(),
-      });
-    } else {
-      await addCalendarEvent?.({
-        title: title.trim(),
-        location: location.trim(),
-        startDate: new Date(startDate).toISOString(),
-        endDate: new Date(endDate).toISOString(),
-        description: description.trim(),
-      });
+    if (!title.trim() || !startDate || !endDate) return;
+    if (new Date(endDate) < new Date(startDate)) {
+      setActionError('End date and time must be after the start date and time.');
+      return;
     }
 
-    setIsModalOpen(false);
+    setIsSaving(true);
+    setActionError(null);
+    try {
+      const payload = {
+        title: title.trim(),
+        location: location.trim(),
+        startDate: new Date(startDate).toISOString(),
+        endDate: new Date(endDate).toISOString(),
+        description: description.trim(),
+      };
+      if (editingEvent) await updateCalendarEvent?.(editingEvent.rawId, payload);
+      else await addCalendarEvent?.(payload);
+      setIsModalOpen(false);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Calendar event could not be saved.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleDelete = async (id: string, isDbEvent: boolean) => {
-    if (!isDbEvent) return;
+    if (!isDbEvent || !canManageCalendar) return;
     if (window.confirm('Delete this calendar event?')) {
-      await deleteCalendarEvent?.(id);
+      setActionError(null);
+      try {
+        await deleteCalendarEvent?.(id);
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : 'Calendar event could not be deleted.');
+      }
     }
   };
 
@@ -247,14 +303,24 @@ export const LivingCalendarPage: React.FC = () => {
             Shared social events, chore deadlines, utility payment dates, and amenity bookings in {activeWorkspace.name}
           </p>
         </div>
-        <Button
+        {canManageCalendar && <Button
           variant="primary"
           icon={<Plus className="w-4 h-4" />}
           onClick={() => openCreateModal()}
         >
           Schedule Event
-        </Button>
+        </Button>}
       </div>
+
+      {isWorkspaceDataLoading || calendarResource?.status === 'loading' ? (
+        <div className="rounded-xl border border-[#E3EAE4] dark:border-[#354A3D] bg-white dark:bg-[#202B25] p-3 text-sm text-[#78847C] dark:text-[#B1BDB4]" role="status">Loading household calendar…</div>
+      ) : null}
+      {calendarResource?.status === 'error' && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300" role="alert">{calendarResource.message || 'Calendar events could not be loaded.'}</div>
+      )}
+      {actionError && !isModalOpen && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300" role="alert">{actionError}</div>
+      )}
 
       {/* Navigation & View Mode Switcher Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-[#202B25] p-4 rounded-2xl border border-[#E3EAE4] dark:border-[#354A3D]">
@@ -321,6 +387,9 @@ export const LivingCalendarPage: React.FC = () => {
       {/* MONTH VIEW */}
       {viewMode === 'month' && (
         <Card padding="none" className="overflow-hidden">
+          {filtered.every((event) => !event.date?.startsWith(`${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`)) && calendarResource?.status !== 'loading' && (
+            <p className="px-4 py-3 text-sm text-[#78847C] dark:text-[#B1BDB4]">No scheduled items for this month.</p>
+          )}
           <div className="grid grid-cols-7 text-center font-bold text-xs uppercase tracking-wider py-3 bg-[#F3F5F2]/80 dark:bg-[#1D2A23] text-[#78847C] dark:text-[#B1BDB4] border-b border-[#E3EAE4] dark:border-[#354A3D]">
             <span>Sun</span>
             <span>Mon</span>
@@ -347,20 +416,20 @@ export const LivingCalendarPage: React.FC = () => {
               return (
                 <div
                   key={d.dateStr}
-                  onClick={() => openCreateModal(d.dateStr)}
-                  className="min-h-[105px] p-2 hover:bg-emerald-50/20 dark:hover:bg-emerald-950/10 transition-colors cursor-pointer flex flex-col justify-between group"
+                  onClick={() => canManageCalendar && openCreateModal(d.dateStr)}
+                  className={`min-h-[105px] p-2 hover:bg-emerald-50/20 dark:hover:bg-emerald-950/10 transition-colors flex flex-col justify-between group ${canManageCalendar ? 'cursor-pointer' : ''}`}
                 >
                   <div className="flex items-center justify-between">
                     <span
                       className={`text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full ${
-                        d.dateStr === '2026-11-20'
+                        d.dateStr === todayKey
                           ? 'bg-[#234B3A] text-white'
                           : 'text-[#202B25] dark:text-[#F1F4F0]'
                       }`}
                     >
                       {d.day}
                     </span>
-                    <button
+                    {canManageCalendar && <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -370,7 +439,7 @@ export const LivingCalendarPage: React.FC = () => {
                       title="Add event on this date"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                    </button>
+                    </button>}
                   </div>
 
                   <div className="space-y-1 mt-1 overflow-hidden">
@@ -411,7 +480,7 @@ export const LivingCalendarPage: React.FC = () => {
       {/* WEEK & DAY VIEWS / EVENTS LIST */}
       {(viewMode === 'week' || viewMode === 'day') && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {filtered.length === 0 ? (
+          {visibleEvents.length === 0 ? (
             <Card className="col-span-2 text-center py-12 space-y-3">
               <CalendarIcon className="w-10 h-10 mx-auto text-[#78847C] dark:text-[#B1BDB4] opacity-50" />
               <h3 className="text-base font-semibold text-[#202B25] dark:text-[#F1F4F0]">
@@ -420,12 +489,12 @@ export const LivingCalendarPage: React.FC = () => {
               <p className="text-xs text-[#78847C] dark:text-[#B1BDB4] max-w-sm mx-auto">
                 Schedule a group dinner, movie night, chore due date, or facility reservation.
               </p>
-              <Button variant="primary" size="sm" icon={<Plus className="w-4 h-4" />} onClick={() => openCreateModal()}>
+              {canManageCalendar && <Button variant="primary" size="sm" icon={<Plus className="w-4 h-4" />} onClick={() => openCreateModal()}>
                 Schedule First Event
-              </Button>
+              </Button>}
             </Card>
           ) : (
-            filtered.map((item) => (
+            visibleEvents.map((item) => (
               <Card key={item.id} className="flex flex-col justify-between space-y-4 hover:shadow-md transition-shadow">
                 <div className="space-y-3">
                   <div className="flex items-start justify-between">
@@ -474,7 +543,7 @@ export const LivingCalendarPage: React.FC = () => {
                 <div className="pt-3 border-t border-[#E3EAE4] dark:border-[#354A3D] flex items-center justify-between text-xs text-[#78847C] dark:text-[#B1BDB4]">
                   <span>Host: {item.organizer}</span>
                   <div className="flex items-center gap-1">
-                    {item.isDbEvent && (
+                    {item.isDbEvent && canManageCalendar && (
                       <>
                         <button
                           onClick={() => openEditModal(item)}
@@ -508,6 +577,7 @@ export const LivingCalendarPage: React.FC = () => {
         description="Coordinates gatherings, communal meals, chore reminders, and facility bookings"
       >
         <form onSubmit={handleSaveEvent} className="space-y-4">
+          {actionError && <div className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300" role="alert">{actionError}</div>}
           <Input
             label="Event Title"
             placeholder="e.g. Sunday Group Brunch & Planning"
@@ -558,8 +628,8 @@ export const LivingCalendarPage: React.FC = () => {
             <Button variant="ghost" type="button" onClick={() => setIsModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit">
-              {editingEvent ? 'Save Changes' : 'Schedule Event'}
+            <Button variant="primary" type="submit" disabled={isSaving || !canManageCalendar}>
+              {isSaving ? 'Saving…' : editingEvent ? 'Save Changes' : 'Schedule Event'}
             </Button>
           </div>
         </form>

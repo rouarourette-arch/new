@@ -27,6 +27,8 @@ export const BuildingsReportsPage: React.FC = () => {
   const [reportData, setReportData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const requestId = useRef(0);
 
   const fetchReport = async () => {
@@ -35,7 +37,7 @@ export const BuildingsReportsPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await buildingsService.getFinancialReport(workspaceId);
+      const data = await buildingsService.getFinancialReport(workspaceId, { startDate: startDate || undefined, endDate: endDate || undefined });
       if (request === requestId.current) setReportData(data);
     } catch (err) {
       if (request === requestId.current) {
@@ -49,14 +51,14 @@ export const BuildingsReportsPage: React.FC = () => {
 
   useEffect(() => {
     fetchReport();
-  }, [activeWorkspace.id]);
+  }, [activeWorkspace.id, startDate, endDate]);
 
   const handleExportCSV = () => {
     if (!reportData) return;
     const unitList = reportData.unitBalances || [];
 
     const rows = [
-      ['"Unit Number"', '"Total Assessed Due ($)"', '"Total Paid ($)"', '"Balance ($)"', '"Status"'],
+      ['"Unit Number"', '"Total Assessed Due (TND)"', '"Total Paid (TND)"', '"Balance (TND)"', '"Status"'],
       ...unitList.map((u: any) => [
         `"Unit ${u.unitNumber ?? u.number ?? 'N/A'}"`,
         Number(u.totalDue).toFixed(2),
@@ -83,6 +85,9 @@ export const BuildingsReportsPage: React.FC = () => {
   const totalCollected = Number(reportData.totalCollected);
   const outstandingBalance = Number(reportData.totalOutstanding);
   const collectionRate = Number(reportData.collectionRate);
+  const totalOverdue = Number(reportData.totalOverdue ?? 0);
+  const rentSummary = reportData.financialCategories?.rent ?? { billed: 0, paid: 0, outstanding: 0 };
+  const duesSummary = reportData.financialCategories?.monthlyDues ?? { billed: 0, paid: 0, outstanding: 0 };
 
   const categoryBreakdown = reportData?.categoryBreakdown || [];
   const unitBalances = reportData?.unitBalances || [];
@@ -95,7 +100,7 @@ export const BuildingsReportsPage: React.FC = () => {
             Financial Reports, Audits & Assessment Analytics
           </h1>
           <p className="text-sm text-[#78847C] dark:text-[#B1BDB4] mt-0.5">
-            Operating expenditure, collections reconciliation, and parcel balance ledger for {activeWorkspace.name}
+            {reportData.scope === 'APARTMENT' ? 'Your apartment financial activity' : 'Building expenditure, collections reconciliation, and apartment balances'} for {activeWorkspace.name}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -116,9 +121,15 @@ export const BuildingsReportsPage: React.FC = () => {
         </div>
       </div>
 
+      <Card className="flex flex-wrap items-end gap-3">
+        <label className="text-xs text-[#78847C] dark:text-[#B1BDB4]">From<input aria-label="Report start date" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="mt-1 block rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] bg-white dark:bg-[#1D2A23] px-3 py-2 text-sm text-[#202B25] dark:text-[#F1F4F0]" /></label>
+        <label className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Through<input aria-label="Report end date" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="mt-1 block rounded-lg border border-[#E3EAE4] dark:border-[#354A3D] bg-white dark:bg-[#1D2A23] px-3 py-2 text-sm text-[#202B25] dark:text-[#F1F4F0]" /></label>
+        <Button variant="outline" onClick={() => { setStartDate(''); setEndDate(''); }}>All dates</Button>
+      </Card>
+
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <Card className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-2xl bg-[#E7EFE8] dark:bg-[#354A3D] text-[#234B3A] dark:text-[#8FAF9A] flex items-center justify-center shrink-0">
             <DollarSign className="w-6 h-6" />
@@ -128,7 +139,7 @@ export const BuildingsReportsPage: React.FC = () => {
               Total Incurred Expenses
             </p>
             <h3 className="text-xl font-extrabold text-[#202B25] dark:text-[#F1F4F0]">
-              ${Number(totalExpenses).toFixed(2)}
+              {Number(totalExpenses).toFixed(2)} TND
             </h3>
           </div>
         </Card>
@@ -139,10 +150,10 @@ export const BuildingsReportsPage: React.FC = () => {
           </div>
           <div>
             <p className="text-xs uppercase font-semibold text-[#78847C] dark:text-[#B1BDB4]">
-              Total Assessed Dues
+              Total Billed (Rent, Utilities & Dues)
             </p>
             <h3 className="text-xl font-extrabold text-blue-700 dark:text-blue-400">
-              ${Number(totalBilled).toFixed(2)}
+              {Number(totalBilled).toFixed(2)} TND
             </h3>
           </div>
         </Card>
@@ -156,7 +167,7 @@ export const BuildingsReportsPage: React.FC = () => {
               Collected ({collectionRate.toFixed(1)}%)
             </p>
             <h3 className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400">
-              ${Number(totalCollected).toFixed(2)}
+              {Number(totalCollected).toFixed(2)} TND
             </h3>
           </div>
         </Card>
@@ -170,9 +181,13 @@ export const BuildingsReportsPage: React.FC = () => {
               Outstanding Receivables
             </p>
             <h3 className="text-xl font-extrabold text-amber-700 dark:text-amber-400">
-              ${Number(outstandingBalance).toFixed(2)}
+              {Number(outstandingBalance).toFixed(2)} TND
             </h3>
           </div>
+        </Card>
+        <Card className="flex items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-rose-100/60 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 flex items-center justify-center shrink-0"><AlertCircle className="w-6 h-6" /></div>
+          <div><p className="text-xs uppercase font-semibold text-[#78847C] dark:text-[#B1BDB4]">Overdue</p><h3 className="text-xl font-extrabold text-rose-700 dark:text-rose-400">{totalOverdue.toFixed(2)} TND</h3></div>
         </Card>
       </div>
 
@@ -181,7 +196,7 @@ export const BuildingsReportsPage: React.FC = () => {
         <Card className="space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#E3EAE4] dark:border-[#354A3D]">
             <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">
-              Expenditure Breakdown by Category
+              Expense Breakdown: Utilities & Shared Costs
             </h2>
             <Badge variant="primary" size="sm">Audited Cost Distribution</Badge>
           </div>
@@ -194,7 +209,7 @@ export const BuildingsReportsPage: React.FC = () => {
                   <div key={idx} className="space-y-1">
                     <div className="flex justify-between text-xs font-semibold text-[#202B25] dark:text-[#F1F4F0]">
                       <span>{(item.category || 'General').replace('_', ' ')}</span>
-                      <span>${itemTotal.toFixed(2)} ({pct}%)</span>
+                      <span>{itemTotal.toFixed(2)} TND ({pct}%)</span>
                     </div>
                     <div className="w-full bg-[#E3EAE4] dark:bg-[#354A3D] rounded-full h-2">
                       <div
@@ -234,11 +249,22 @@ export const BuildingsReportsPage: React.FC = () => {
               />
             </div>
             <p className="text-[11px] text-[#78847C] dark:text-[#B1BDB4] leading-relaxed">
-              Assessed dues are automatically computed based on surface area quotas and unit fractions. Outstanding balances are subject to statutory late-fee policy.
+              Monthly building dues are the equal share of eligible shared operating costs across apartments occupied during the month. Rent remains a separate apartment obligation.
+            </p>
+            <p className="text-xs font-semibold text-[#202B25] dark:text-[#F1F4F0]">
+              Rent: {Number(rentSummary.billed).toFixed(2)} TND billed · {Number(rentSummary.paid).toFixed(2)} TND received · {Number(rentSummary.outstanding).toFixed(2)} TND outstanding
+            </p>
+            <p className="text-xs font-semibold text-[#202B25] dark:text-[#F1F4F0]">
+              Monthly dues: {Number(duesSummary.billed).toFixed(2)} TND billed · {Number(duesSummary.paid).toFixed(2)} TND received · {Number(duesSummary.outstanding).toFixed(2)} TND outstanding
             </p>
           </div>
         </Card>
       </div>
+
+      <Card className="space-y-3">
+        <h2 className="text-base font-bold text-[#202B25] dark:text-[#F1F4F0]">Monthly actuals</h2>
+        {(reportData.monthlySummary ?? []).length ? <div className="space-y-2">{reportData.monthlySummary.map((month: any) => <div key={month.month} className="flex flex-col gap-1 border-b border-[#E3EAE4] dark:border-[#354A3D] pb-2 text-sm"><span>{month.month} · Shared expenses {Number(month.expenses).toFixed(2)} TND</span><span className="text-xs text-[#78847C] dark:text-[#B1BDB4]">Rent paid {Number(month.rentPayments).toFixed(2)} TND · Monthly dues paid {Number(month.monthlyDuesPayments).toFixed(2)} TND · Other shared payments {Number(month.sharedPayments).toFixed(2)} TND · Utilities paid {Number(month.utilityPayments).toFixed(2)} TND</span></div>)}</div> : <p className="text-sm text-[#78847C] dark:text-[#B1BDB4]">No recorded expenses or payments in this date range.</p>}
+      </Card>
 
       {/* Unit Balances Ledger Card */}
       <Card padding="none" className="overflow-hidden">
@@ -275,13 +301,13 @@ export const BuildingsReportsPage: React.FC = () => {
                       Unit #{unitNum}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs text-[#202B25] dark:text-[#F1F4F0]">
-                      ${assessed.toFixed(2)}
+                      {assessed.toFixed(2)} TND
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                      ${paid.toFixed(2)}
+                      {paid.toFixed(2)} TND
                     </td>
                     <td className="py-3.5 px-4 font-mono font-bold text-xs text-amber-700 dark:text-amber-400">
-                      ${bal.toFixed(2)}
+                      {bal.toFixed(2)} TND
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <Badge variant={isPaid ? 'success' : 'warning'} size="sm" dot>

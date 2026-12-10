@@ -10,6 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCookieAuth,
@@ -22,7 +23,7 @@ import { MaintenanceService } from './maintenance.service.js';
 import {
   CreateInterventionDto,
   CreateMaintenanceRequestDto,
-  CreateServiceProviderDto,
+  CreateProviderReviewDto,
   ReviewMaintenanceRequestDto,
   UpdateInterventionDto,
 } from './dto/maintenance.dto.js';
@@ -48,15 +49,17 @@ export class MaintenanceController {
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   async createRequest(
     @Param('workspaceId') workspaceId: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: any,
+    @Req() requestContext: { workspaceRole?: string },
     @Body() dto: CreateMaintenanceRequestDto,
   ) {
-    const request = await this.maintenanceService.createRequest(
+    const maintenanceRequest = await this.maintenanceService.createRequest(
       workspaceId,
-      userId,
+      user.id,
+      requestContext.workspaceRole || '',
       dto,
     );
-    return { request };
+    return { request: maintenanceRequest };
   }
 
   @Get('maintenance-requests')
@@ -69,11 +72,13 @@ export class MaintenanceController {
   @ApiQuery({ name: 'priority', required: false })
   async findAllRequests(
     @Param('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: { workspaceRole?: string },
     @Query('status') status?: MaintenanceStatus,
     @Query('category') category?: string,
     @Query('priority') priority?: string,
   ) {
-    const requests = await this.maintenanceService.findAllRequests(workspaceId, {
+    const requests = await this.maintenanceService.findAllRequests(workspaceId, userId, request.workspaceRole || '', {
       status,
       category,
       priority,
@@ -90,9 +95,11 @@ export class MaintenanceController {
   async findOneRequest(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: { workspaceRole?: string },
   ) {
-    const request = await this.maintenanceService.findOneRequest(workspaceId, id);
-    return { request };
+    const maintenanceRequest = await this.maintenanceService.findOneRequest(workspaceId, id, userId, request.workspaceRole || '');
+    return { request: maintenanceRequest };
   }
 
   @Patch('maintenance-requests/:id/review')
@@ -116,55 +123,15 @@ export class MaintenanceController {
     return { request };
   }
 
-  @Post('service-providers')
-  @UseGuards(PermissionsGuard)
-  @RequirePermissions('workspace:edit')
-  @ApiOperation({ summary: 'Register a new service provider' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async createServiceProvider(
-    @Param('workspaceId') workspaceId: string,
-    @Body() dto: CreateServiceProviderDto,
-  ) {
-    const serviceProvider = await this.maintenanceService.createServiceProvider(workspaceId, dto);
-    // `provider` is retained as a response alias for older maintenance clients.
-    return { serviceProvider, provider: serviceProvider };
-  }
-
   @Get('service-providers')
   @UseGuards(PermissionsGuard)
   @RequirePermissions('workspace:view')
-  @ApiOperation({ summary: 'List all service providers' })
+  @ApiOperation({ summary: 'List providers approved for the building; management only' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async findAllServiceProviders() {
-    const providers = await this.maintenanceService.findAllServiceProviders();
+  async findAllServiceProviders(@Param('workspaceId') workspaceId: string, @Req() request: { workspaceRole?: string }) {
+    if (!['OWNER', 'MANAGER'].includes(request.workspaceRole?.toUpperCase() ?? '')) throw new ForbiddenException('Only building owners and managers can view the provider directory');
+    const providers = await this.maintenanceService.findAllServiceProviders(workspaceId, request.workspaceRole ?? '');
     return { providers };
-  }
-
-  @Patch('service-providers/:id')
-  @UseGuards(PermissionsGuard)
-  @RequirePermissions('workspace:edit')
-  @ApiOperation({ summary: 'Update a service provider' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  @ApiParam({ name: 'id', description: 'Service Provider ID' })
-  async updateServiceProvider(
-    @Param('id') id: string,
-    @Body() dto: Partial<CreateServiceProviderDto>,
-  ) {
-    const serviceProvider = await this.maintenanceService.updateServiceProvider(id, dto);
-    return { serviceProvider };
-  }
-
-  @Delete('service-providers/:id')
-  @UseGuards(PermissionsGuard)
-  @RequirePermissions('workspace:edit')
-  @ApiOperation({ summary: 'Delete a service provider' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  @ApiParam({ name: 'id', description: 'Service Provider ID' })
-  async deleteServiceProvider(
-    @Param('id') id: string,
-  ) {
-    const result = await this.maintenanceService.deleteServiceProvider(id);
-    return result;
   }
 
   @Post('interventions')
@@ -195,18 +162,14 @@ export class MaintenanceController {
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
     @CurrentUser() user: any,
+    @Req() request: { workspaceRole?: string },
     @Body() dto: UpdateInterventionDto,
   ) {
-    const roles = (user.memberships || [])
-      .filter((m: any) => m.workspaceId === workspaceId)
-      .map((m: any) => m.role?.name || '');
-
     const intervention = await this.maintenanceService.updateIntervention(
       workspaceId,
       id,
       user.id,
-      user.email,
-      roles,
+      request.workspaceRole || '',
       dto,
     );
     return { intervention };
@@ -228,6 +191,21 @@ export class MaintenanceController {
       request.workspaceRole || '',
     );
     return { interventions };
+  }
+
+  @Post('interventions/:id/rating')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('interventions:assign')
+  @ApiOperation({ summary: 'Rate provider work after management confirms completion' })
+  async rateIntervention(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') interventionId: string,
+    @CurrentUser('id') authorId: string,
+    @Req() request: { workspaceRole?: string },
+    @Body() dto: CreateProviderReviewDto,
+  ) {
+    const review = await this.maintenanceService.rateCompletedIntervention(workspaceId, interventionId, authorId, request.workspaceRole ?? '', dto);
+    return { review };
   }
 }
 

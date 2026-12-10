@@ -2,6 +2,8 @@ import {
   Controller,
   Get,
   Param,
+  Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -27,11 +29,20 @@ export class BuildingReportsController {
 
   @Get('financial')
   @UseGuards(PermissionsGuard)
-  @RequirePermissions('reports:export')
+  @RequirePermissions('workspace:view')
   @ApiOperation({ summary: 'Get building financial summary, collection rate, and unpaid unit balances (B-US13)' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async getFinancialReport(@Param('workspaceId') workspaceId: string) {
-    const report = await this.reportsService.getFinancialReport(workspaceId);
+  async getFinancialReport(
+    @Param('workspaceId') workspaceId: string,
+    @Req() request: { user?: { id?: string }; workspaceRole?: string; workspacePermissions?: string[] },
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    const report = await this.reportsService.getFinancialReport(workspaceId, {
+      userId: request.user?.id ?? '',
+      role: request.workspaceRole ?? '',
+      permissions: request.workspacePermissions ?? [],
+    }, startDate, endDate);
     return { report };
   }
 }

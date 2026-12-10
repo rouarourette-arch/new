@@ -3,6 +3,7 @@
 /node_modules
 /build
 /.local
+/uploads/documents/
 
 # TypeScript build cache
 *.tsbuildinfo

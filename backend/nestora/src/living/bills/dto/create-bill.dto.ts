@@ -1,86 +1,69 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsBoolean,
-  IsISO8601,
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsPositive,
-  IsString,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { IsBoolean, IsIn, IsISO8601, IsNumber, IsOptional, IsPositive, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+
+export const BILL_CATEGORIES = ['Electricity', 'Water', 'Internet', 'Rent', 'Gas', 'Other'] as const;
+export const BILL_STATUSES = ['UNPAID', 'PENDING', 'PAID', 'OVERDUE'] as const;
 
 export class CreateBillDto {
-  @ApiProperty({
-    example: 'Internet Fiber Subscription',
-    description: 'Name of the recurring or one-off household utility bill',
-  })
-  @IsString()
-  @IsNotEmpty()
-  @MinLength(2)
-  @MaxLength(100)
+  @ApiProperty({ example: 'Internet Fiber Subscription' })
+  @IsString() @MinLength(2) @MaxLength(100)
   name!: string;
 
-  @ApiProperty({
-    example: 65.5,
-    description: 'Amount of the bill',
-  })
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @IsPositive()
+  @ApiPropertyOptional({ example: 'STEG' })
+  @IsOptional() @IsString() @MaxLength(100)
+  provider?: string;
+
+  @ApiProperty({ enum: BILL_CATEGORIES })
+  @IsIn(BILL_CATEGORIES)
+  category!: (typeof BILL_CATEGORIES)[number];
+
+  @ApiProperty({ example: 65.5 })
+  @IsNumber({ maxDecimalPlaces: 2 }) @IsPositive()
   amount!: number;
 
-  @ApiProperty({
-    example: '2026-11-20',
-    description: 'Due date for bill payment (YYYY-MM-DD)',
-  })
+  @ApiPropertyOptional({ example: 'December 2026' })
+  @IsOptional() @IsString() @MaxLength(50)
+  billingPeriod?: string;
+
+  @ApiPropertyOptional({ example: 'Monthly' })
+  @IsOptional() @IsString() @MaxLength(30)
+  frequency?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-01' })
+  @IsOptional() @IsISO8601()
+  issueDate?: string;
+
+  @ApiProperty({ example: '2026-12-20' })
   @IsISO8601()
   dueDate!: string;
 
-  @ApiPropertyOptional({
-    example: true,
-    description: 'Whether this bill recurs periodically',
-  })
-  @IsOptional()
-  @IsBoolean()
-  isRecurring?: boolean = false;
+  @ApiPropertyOptional({ example: 'user-uuid', nullable: true })
+  @IsOptional() @IsUUID()
+  assignedMemberId?: string | null;
 
-  @ApiPropertyOptional({
-    example: 'PENDING',
-    description: 'Status of the bill: PENDING, PAID, OVERDUE',
-  })
-  @IsOptional()
-  @IsString()
-  status?: string = 'PENDING';
-}
-
-export class UpdateBillDto {
-  @ApiPropertyOptional({ example: 'Internet Fiber 100M' })
-  @IsOptional()
-  @IsString()
-  @MinLength(2)
-  @MaxLength(100)
-  name?: string;
-
-  @ApiPropertyOptional({ example: 70.0 })
-  @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @IsPositive()
-  amount?: number;
-
-  @ApiPropertyOptional({ example: '2026-11-25' })
-  @IsOptional()
-  @IsISO8601()
-  dueDate?: string;
+  @ApiPropertyOptional({ example: 3, minimum: 0, maximum: 30 })
+  @IsOptional() @IsNumber()
+  reminderDaysBefore?: number;
 
   @ApiPropertyOptional({ example: true })
-  @IsOptional()
-  @IsBoolean()
+  @IsOptional() @IsBoolean()
   isRecurring?: boolean;
-
-  @ApiPropertyOptional({ example: 'PAID' })
-  @IsOptional()
-  @IsString()
-  status?: string;
 }
 
+export class UpdateBillDto extends PartialType(CreateBillDto) {}
+
+export class UpdateBillStatusDto {
+  @ApiProperty({ enum: ['UNPAID', 'PENDING'] })
+  @IsIn(['UNPAID', 'PENDING'])
+  status!: 'UNPAID' | 'PENDING';
+}
+
+export class RecordBillPaymentDto {
+  @ApiProperty({ example: 65.5 })
+  @IsNumber({ maxDecimalPlaces: 2 }) @IsPositive()
+  amount!: number;
+
+  @ApiPropertyOptional({ example: '2026-12-10T10:00:00.000Z' })
+  @IsOptional() @IsISO8601()
+  paidAt?: string;
+}

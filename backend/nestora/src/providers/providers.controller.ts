@@ -23,6 +23,9 @@ export class ProvidersController {
   @Patch('profile')
   async updateProfile(@CurrentUser('id') userId: string, @Body() dto: ProviderProfileDto) { return { profile: await this.providers.saveProfile(userId, dto) }; }
 
+  @Get('ratings')
+  async myRatings(@CurrentUser('id') userId: string) { return { ratings: await this.providers.myReviews(userId) }; }
+
   @Get('workspaces')
   async discover(@Query('type') type?: 'BUILDING' | 'LIVING', @Query('search') search?: string, @Query('page') page?: string, @Query('limit') limit?: string) {
     return this.providers.discoverWorkspaces({ type, search, page: page ? Number(page) : undefined, limit: limit ? Number(limit) : undefined });
@@ -46,13 +49,23 @@ export class ProvidersController {
   @Get('assignments/:assignmentId/operations')
   async operations(@CurrentUser('id') userId: string, @Param('assignmentId') assignmentId: string) { return { interventions: await this.providers.operations(userId, assignmentId) }; }
 
+  @Get('assignments/:assignmentId/household-requests')
+  async householdRequests(@CurrentUser('id') userId: string, @Param('assignmentId') assignmentId: string) { return { requests: await this.providers.householdRequests(userId, assignmentId) }; }
+
   @Patch('assignments/:assignmentId/operations/:interventionId')
   async updateOperation(@CurrentUser('id') userId: string, @Param('assignmentId') assignmentId: string, @Param('interventionId') interventionId: string, @Body() dto: UpdateInterventionDto) {
     return { intervention: await this.providers.updateOperation(userId, assignmentId, interventionId, dto) };
   }
 
+  @Patch('assignments/:assignmentId/household-requests/:requestId')
+  async updateLivingRequest(@CurrentUser('id') userId: string, @Param('assignmentId') assignmentId: string, @Param('requestId') requestId: string, @Body('status') status: string) {
+    return { request: await this.providers.updateLivingRequest(userId, assignmentId, requestId, status) };
+  }
+
   @Get('workspaces/:workspaceId/assignments')
-  async workspaceRequests(@CurrentUser() user: { id: string; isPlatformAdmin: boolean }, @Param('workspaceId') workspaceId: string) { return { assignments: await this.providers.listWorkspaceRequests(workspaceId, user.id, user.isPlatformAdmin) }; }
+  async workspaceRequests(@CurrentUser() user: { id: string; isPlatformAdmin: boolean }, @Param('workspaceId') workspaceId: string, @Query('status') status?: string) {
+    return { assignments: await this.providers.listWorkspaceRequests(workspaceId, user.id, user.isPlatformAdmin, status as 'PENDING' | 'APPROVED' | undefined) };
+  }
 
   @Post('workspaces/:workspaceId/assignments/:assignmentId/approve')
   async approve(@CurrentUser() user: { id: string; isPlatformAdmin: boolean }, @Param('workspaceId') workspaceId: string, @Param('assignmentId') assignmentId: string) { return { assignment: await this.providers.decide(workspaceId, assignmentId, user.id, 'APPROVED', {}, user.isPlatformAdmin) }; }

@@ -263,7 +263,6 @@ async function run() {
   // Assign Ownership
   const assignOwnerRes = await request('POST', `/api/buildings/${testWorkspaceId}/apartments/${apt1?.id}/ownerships`, {
     userId: userIds.resident1,
-    ownershipPercentage: 45.0,
     startDate: '2026-01-01',
   }, tokens.admin);
   record('B2.UNITS', 'Assign Deed Ownership to Unit', assignOwnerRes.status === 201, `status ${assignOwnerRes.status}`);
@@ -278,35 +277,37 @@ async function run() {
 
   // Verify in PostgreSQL
   const dbAptCheck = await pgClient.query(
-    'SELECT a.*, o."ownershipPercentage", r."isPrimary" FROM apartments a ' +
+    'SELECT a.*, o.id AS "ownershipRecordId", r."isPrimary" FROM apartments a ' +
     'LEFT JOIN apartment_ownerships o ON a.id = o."apartmentId" ' +
     'LEFT JOIN residencies r ON a.id = r."apartmentId" ' +
     'WHERE a.id = $1',
     [apt1?.id]
   );
-  record('B2.UNITS', 'Apartment Ownership & Residency Persisted in DB', dbAptCheck.rows.length === 1 && Number(dbAptCheck.rows[0]?.ownershipPercentage) === 45);
+  record('B2.UNITS', 'Apartment Ownership & Residency Persisted in DB', dbAptCheck.rows.length === 1 && !!dbAptCheck.rows[0]?.ownershipRecordId);
 
   // --- PART B4 & B5: Expenses & Contributions Allocations ---
   console.log('\n--- Part B4 & B5: Building Expenses & Contributions ---');
 
-  // Create Building Expense with Pro-Rata Allocation
+  // Record the shared operating cost, then finalize its monthly equal allocation.
+  const billingMonth = new Date().toISOString().slice(0, 7);
   const expenseRes = await request('POST', `/api/buildings/${testWorkspaceId}/expenses`, {
     title: 'Central Heating Boiler Overhaul',
     amount: 1000,
-    category: 'HEATING',
-    expenseDate: '2026-11-01',
-    allocationMethod: 'AREA_PRORATA',
-    dueDate: '2026-11-30',
+    category: 'REPAIRS',
+    expenseDate: `${billingMonth}-01`,
   }, tokens.admin);
   const expense = expenseRes.body?.expense;
-  record('B4.EXPENSES', 'Create Expense with AREA_PRORATA Allocation', expenseRes.status === 201 && !!expense?.id, `expId: ${expense?.id}`);
+  record('B4.EXPENSES', 'Record Shared Operating Expense', expenseRes.status === 201 && !!expense?.id, `expId: ${expense?.id}`);
+
+  const duesRes = await request('POST', `/api/buildings/${testWorkspaceId}/contributions/monthly-dues/generate?month=${billingMonth}`, {}, tokens.admin);
+  record('B5.CONTRIBUTIONS', 'Generate Equal Monthly Dues', duesRes.status === 201 && duesRes.body?.generated === true, `status ${duesRes.status}`);
 
   // Check generated contributions
   const contsRes = await request('GET', `/api/buildings/${testWorkspaceId}/contributions`, null, tokens.admin);
   const conts = contsRes.body?.contributions || [];
-  const contributionsGenerated = conts.length >= 2;
+  const contributionsGenerated = conts.length >= 1;
   const totalAllocated = conts.reduce((acc, c) => acc + Number(c.amount || c.amountDue || 0), 0);
-  record('B5.CONTRIBUTIONS', 'Contributions Auto-Allocated by Area Prorata', contributionsGenerated, `count: ${conts.length}, total: ${totalAllocated}`);
+  record('B5.CONTRIBUTIONS', 'Monthly Contributions Persisted', contributionsGenerated, `count: ${conts.length}, total: ${totalAllocated}`);
 
   // Verify Cent-Exact Rounding (Total allocated matches expense total of 1000)
   record('B5.CONTRIBUTIONS', 'Cent-Rounding Precision (Sum matches expense)', Math.abs(totalAllocated - 1000) < 0.05, `sum: ${totalAllocated}`);

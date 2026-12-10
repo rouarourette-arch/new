@@ -64,6 +64,7 @@ export const WorkspaceSelectionPage: React.FC = () => {
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [numberOfFloors, setNumberOfFloors] = useState('');
+  const [createDescription, setCreateDescription] = useState('');
 
   // Edit Workspace State
   const [editWs, setEditWs] = useState<Workspace | null>(null);
@@ -72,6 +73,9 @@ export const WorkspaceSelectionPage: React.FC = () => {
   const [editCity, setEditCity] = useState('');
   const [editFloors, setEditFloors] = useState<number>(1);
   const [editDescription, setEditDescription] = useState('');
+  const [editIsDiscoverable, setEditIsDiscoverable] = useState(false);
+  const [editAllowJoinRequests, setEditAllowJoinRequests] = useState(false);
+  const [editAllowProviderAssignments, setEditAllowProviderAssignments] = useState(false);
 
   // Delete Workspace State
   const [deleteWs, setDeleteWs] = useState<Workspace | null>(null);
@@ -87,10 +91,12 @@ export const WorkspaceSelectionPage: React.FC = () => {
     await createWorkspace({
       name: name.trim(),
       type,
+      description: createDescription.trim(),
       ...(type === 'BUILDING' ? { address: address.trim(), city: city.trim(), numberOfFloors: Number(numberOfFloors) } : {}),
     });
     setIsModalOpen(false);
     setName('');
+    setCreateDescription('');
     setAddress('');
     setCity('');
     setNumberOfFloors('');
@@ -103,6 +109,9 @@ export const WorkspaceSelectionPage: React.FC = () => {
     setEditCity(ws.city || '');
     setEditFloors(ws.numberOfFloors || (ws.type === 'BUILDING' ? 4 : 1));
     setEditDescription(ws.description || '');
+    setEditIsDiscoverable(ws.isDiscoverable === true);
+    setEditAllowJoinRequests(ws.allowJoinRequests === true);
+    setEditAllowProviderAssignments(ws.allowProviderAssignments === true);
   };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
@@ -114,6 +123,9 @@ export const WorkspaceSelectionPage: React.FC = () => {
       city: editCity,
       numberOfFloors: editFloors,
       description: editDescription,
+      isDiscoverable: editIsDiscoverable,
+      allowJoinRequests: editIsDiscoverable && editAllowJoinRequests,
+      allowProviderAssignments: editIsDiscoverable && editAllowProviderAssignments,
     });
     setEditWs(null);
   };
@@ -132,7 +144,9 @@ export const WorkspaceSelectionPage: React.FC = () => {
     }
   };
 
-  const canEditWorkspace = (ws: Workspace) => currentUser?.isPlatformAdmin === true || ws.permissions?.includes('workspace:edit') === true;
+  const canEditWorkspace = (ws: Workspace) =>
+    (ws.type !== 'LIVING' && currentUser?.isPlatformAdmin === true) ||
+    (ws.role !== 'PROVIDER' && ws.permissions?.includes('workspace:edit') === true);
   const canArchiveWorkspace = (ws: Workspace) => currentUser?.isPlatformAdmin === true || ws.permissions?.includes('workspace:archive') === true;
   const canCreateWorkspace = currentUser?.isPlatformAdmin === true || currentUser?.onboardingJourney === 'OWNER' || workspaces.some((ws) => String(ws.role) === 'OWNER' || ws.role === 'WORKSPACE_OWNER' || ws.permissions?.includes('workspace:create') === true);
 
@@ -303,6 +317,8 @@ export const WorkspaceSelectionPage: React.FC = () => {
             required
           />
 
+          {type === 'LIVING' && <Input label="Description / Details" value={createDescription} onChange={(e) => setCreateDescription(e.target.value)} placeholder="Optional household description" />}
+
           <Select
             label="Workspace Type"
             value={type}
@@ -400,6 +416,13 @@ export const WorkspaceSelectionPage: React.FC = () => {
             onChange={(e) => setEditDescription(e.target.value)}
             placeholder="Property description or guidelines"
           />
+
+          {editWs?.type === 'LIVING' && <section className="space-y-3 rounded-xl border border-[#E3EAE4] p-4 dark:border-[#354A3D]" aria-label="Household settings">
+            <h3 className="text-sm font-semibold text-[#202B25] dark:text-[#F1F4F0]">Household settings</h3>
+            <label className="flex items-start gap-3 text-sm text-[#46534A] dark:text-[#D3DDD5]"><input type="checkbox" checked={editIsDiscoverable} onChange={(e) => setEditIsDiscoverable(e.target.checked)} /><span>Allow this household to appear in workspace discovery</span></label>
+            <label className="flex items-start gap-3 text-sm text-[#46534A] dark:text-[#D3DDD5]"><input type="checkbox" checked={editAllowJoinRequests} disabled={!editIsDiscoverable} onChange={(e) => setEditAllowJoinRequests(e.target.checked)} /><span>Accept join requests from discovery</span></label>
+            <label className="flex items-start gap-3 text-sm text-[#46534A] dark:text-[#D3DDD5]"><input type="checkbox" checked={editAllowProviderAssignments} disabled={!editIsDiscoverable} onChange={(e) => setEditAllowProviderAssignments(e.target.checked)} /><span>Allow provider assignment requests</span></label>
+          </section>}
 
           <div className="flex justify-end gap-3 pt-4">
             <Button variant="ghost" type="button" onClick={() => setEditWs(null)}>

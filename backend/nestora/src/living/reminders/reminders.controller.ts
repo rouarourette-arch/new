@@ -24,11 +24,12 @@ import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
 import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { RemindersAccessGuard } from './reminders-access.guard.js';
 
 @ApiTags('Living - Reminders')
 @ApiBearerAuth()
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard, WorkspaceGuard)
+@UseGuards(JwtAuthGuard, WorkspaceGuard, RemindersAccessGuard)
 @Controller('households/:workspaceId/reminders')
 export class RemindersController {
   constructor(private readonly remindersService: RemindersService) {}

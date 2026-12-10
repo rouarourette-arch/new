@@ -6,10 +6,12 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Max,
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 
 export class CreateMaintenanceRequestDto {
   @ApiProperty({ description: 'Title of maintenance issue', example: 'Water leak in basement parking' })
@@ -35,6 +37,12 @@ export class CreateMaintenanceRequestDto {
   @IsOptional()
   @IsUUID()
   apartmentId?: string;
+
+  @ApiPropertyOptional({ description: 'Named shared building area, required when no apartment is selected', example: 'Elevator' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  locationLabel?: string;
 }
 
 export class ReviewMaintenanceRequestDto {
@@ -130,5 +138,20 @@ export class UpdateInterventionDto {
   @IsOptional()
   @IsString()
   instructions?: string;
+}
+
+export class CreateProviderReviewDto {
+  @ApiProperty({ minimum: 1, maximum: 5 })
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  rating: number;
+
+  @ApiPropertyOptional({ maxLength: 2000 })
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @MaxLength(2000)
+  review?: string;
 }
 

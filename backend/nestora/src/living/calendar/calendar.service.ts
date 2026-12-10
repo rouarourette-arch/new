@@ -112,6 +112,10 @@ export class CalendarService {
       },
     });
 
+    await this.prisma.auditLog.create({
+      data: { action: 'CALENDAR_EVENT_UPDATED', entityType: 'CALENDAR_EVENT', entityId: eventId, userId, workspaceId: householdId },
+    });
+
     return updated;
   }
 
@@ -126,6 +130,10 @@ export class CalendarService {
 
     await this.prisma.calendarEvent.delete({
       where: { id: eventId },
+    });
+
+    await this.prisma.auditLog.create({
+      data: { action: 'CALENDAR_EVENT_DELETED', entityType: 'CALENDAR_EVENT', entityId: eventId, userId, workspaceId: householdId },
     });
 
     return { message: 'Calendar event deleted successfully' };

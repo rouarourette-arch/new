@@ -1,18 +1,22 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
+  Patch,
   Post,
   Query,
+  Req,
   Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import * as fs from 'fs';
+import type { Request, Response } from 'express';
 import {
   ApiBearerAuth,
   ApiCookieAuth,
@@ -21,13 +25,22 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
-import { BuildingDocumentsService } from './building-documents.service.js';
-import { CreateBuildingDocumentDto } from './dto/document.dto.js';
+import { BuildingDocumentsService, type BuildingDocumentAccess } from './building-documents.service.js';
+import { UploadBuildingDocumentDto, UpdateBuildingDocumentDto } from './dto/document.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { WorkspaceGuard } from '../../common/guards/workspace.guard.js';
 import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+const ALLOWED_MIME_BY_EXTENSION: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
 
 @ApiTags('Buildings - Documents')
 @ApiBearerAuth()
@@ -40,130 +53,195 @@ export class BuildingDocumentsController {
   @Post('upload')
   @UseGuards(PermissionsGuard)
   @RequirePermissions('documents:manage')
-  @UseInterceptors(FileInterceptor('file'))
-  @ApiOperation({ summary: 'Upload actual physical file with persistent storage' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: MAX_DOCUMENT_SIZE, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      const extension = file.originalname.slice(file.originalname.lastIndexOf('.')).toLowerCase();
+      const expectedMime = ALLOWED_MIME_BY_EXTENSION[extension];
+      if (!expectedMime || (file.mimetype && file.mimetype !== expectedMime)) {
+        callback(new BadRequestException('Only PDF, DOC, DOCX, XLS, and XLSX files are supported'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  @ApiOperation({ summary: 'Upload a private building document file' })
   async upload(
     @Param('workspaceId') workspaceId: string,
     @CurrentUser('id') userId: string,
     @UploadedFile() file: any,
-    @Body('name') name?: string,
-    @Body('category') category?: string,
+    @Body() dto: UploadBuildingDocumentDto,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
   ) {
-    const document = await this.documentsService.uploadFile(
-      workspaceId,
-      userId,
-      name,
-      category,
-      file,
-    );
-    return { document };
+    const access = this.accessFrom(request);
+    this.assertCanManage(access);
+    return { document: await this.documentsService.uploadFile(workspaceId, userId, dto, file, access) };
+  }
+
+  @Post(':id/replace')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('documents:manage')
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: MAX_DOCUMENT_SIZE, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      const extension = file.originalname.slice(file.originalname.lastIndexOf('.')).toLowerCase();
+      const expectedMime = ALLOWED_MIME_BY_EXTENSION[extension];
+      if (!expectedMime || (file.mimetype && file.mimetype !== expectedMime)) {
+        callback(new BadRequestException('Only PDF, DOC, DOCX, XLS, and XLSX files are supported'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  @ApiOperation({ summary: 'Replace the private file for an existing building document without changing its metadata' })
+  async replaceFile(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @UploadedFile() file: any,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
+  ) {
+    const access = this.accessFrom(request);
+    this.assertCanManage(access);
+    return { document: await this.documentsService.replaceFile(workspaceId, id, userId, file, access) };
   }
 
   @Get(':id/download')
   @UseGuards(PermissionsGuard)
   @RequirePermissions('workspace:view')
-  @ApiOperation({ summary: 'Download or stream stored file' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  @ApiParam({ name: 'id', description: 'Document ID' })
+  @ApiQuery({ name: 'disposition', required: false, enum: ['inline', 'attachment'] })
   async download(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
-    @Res() res: any,
+    @Query('disposition') disposition: string,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
+    @Res() response: Response,
   ) {
-    const { document, localPath, filename } = await this.documentsService.getFilePath(workspaceId, id);
-    if (fs.existsSync(localPath)) {
-      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(document.name || filename)}"`);
-      return res.sendFile(localPath);
-    }
-    return res.redirect(document.fileUrl);
-  }
-
-  @Post()
-  @UseGuards(PermissionsGuard)
-  @RequirePermissions('documents:manage')
-  @ApiOperation({ summary: 'Upload and register building document metadata' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  async create(
-    @Param('workspaceId') workspaceId: string,
-    @CurrentUser('id') userId: string,
-    @Body() dto: CreateBuildingDocumentDto,
-  ) {
-    const document = await this.documentsService.create(
-      workspaceId,
-      userId,
-      dto,
-    );
-    return { document };
+    const access = this.accessFrom(request);
+    this.assertCanRead(access);
+    const { document, contents, filename } = await this.documentsService.getFile(workspaceId, id, access);
+    const isPdfPreview = disposition === 'inline' && filename.toLowerCase().endsWith('.pdf');
+    response.setHeader('Content-Disposition', `${isPdfPreview ? 'inline' : 'attachment'}; filename="${encodeURIComponent(document.name || filename)}"`);
+    response.setHeader('Content-Type', this.mimeFor(filename));
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Cache-Control', 'private, no-store');
+    return response.send(contents);
   }
 
   @Get()
   @UseGuards(PermissionsGuard)
   @RequirePermissions('workspace:view')
-  @ApiOperation({ summary: 'List building documents with category filter and restricted access control' })
+  @ApiOperation({ summary: 'List active or archived building documents the member may view' })
   @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
   @ApiQuery({ name: 'category', required: false })
+  @ApiQuery({ name: 'archived', required: false, enum: ['true', 'false'] })
   async findAll(
     @Param('workspaceId') workspaceId: string,
     @CurrentUser() user: any,
-    @Query('category') category?: string,
+    @Query('category') category: string | undefined,
+    @Query('archived') archived: string | undefined,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[] },
   ) {
-    // Check if user has documents:view_restricted permission in current workspace
-    const userPermissions = (user.memberships || [])
-      .filter((m: any) => m.workspaceId === workspaceId)
-      .flatMap((m: any) => m.role?.permissions?.map((p: any) => p.permission?.code || p.code) || []);
-
-    const hasRestricted =
-      userPermissions.includes('documents:view_restricted') ||
-      userPermissions.includes('workspace:edit');
-
-    const documents = await this.documentsService.findAll(
-      workspaceId,
-      hasRestricted,
-      category,
-    );
+    const access = this.accessFrom(request, user);
+    this.assertCanRead(access);
+    if (archived !== undefined && archived !== 'true' && archived !== 'false') throw new BadRequestException('archived must be true or false');
+    const includeArchived = archived === 'true';
+    if (includeArchived) this.assertCanManage(access);
+    const documents = await this.documentsService.findAll(workspaceId, access, { category, archived: includeArchived });
     return { documents };
   }
 
   @Get(':id')
   @UseGuards(PermissionsGuard)
   @RequirePermissions('workspace:view')
-  @ApiOperation({ summary: 'Get single document details' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  @ApiParam({ name: 'id', description: 'Document ID' })
   async findOne(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
-    @CurrentUser() user: any,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
   ) {
-    const userPermissions = (user.memberships || [])
-      .filter((m: any) => m.workspaceId === workspaceId)
-      .flatMap((m: any) => m.role?.permissions?.map((p: any) => p.permission?.code || p.code) || []);
+    const access = this.accessFrom(request);
+    this.assertCanRead(access);
+    return { document: await this.documentsService.findOne(workspaceId, id, access) };
+  }
 
-    const hasRestricted =
-      userPermissions.includes('documents:view_restricted') ||
-      userPermissions.includes('workspace:edit');
+  @Patch(':id')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('documents:manage')
+  async update(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateBuildingDocumentDto,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
+  ) {
+    const access = this.accessFrom(request);
+    this.assertCanManage(access);
+    return { document: await this.documentsService.update(workspaceId, id, userId, dto, access) };
+  }
 
-    const document = await this.documentsService.findOne(
-      workspaceId,
-      id,
-      hasRestricted,
-    );
-    return { document };
+  @Patch(':id/archive')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('documents:manage')
+  async archive(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
+  ) {
+    this.assertCanManage(this.accessFrom(request));
+    return { document: await this.documentsService.archive(workspaceId, id, userId) };
+  }
+
+  @Patch(':id/restore')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('documents:manage')
+  async restore(
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
+  ) {
+    this.assertCanManage(this.accessFrom(request));
+    return { document: await this.documentsService.restore(workspaceId, id, userId) };
   }
 
   @Delete(':id')
   @UseGuards(PermissionsGuard)
   @RequirePermissions('documents:manage')
-  @ApiOperation({ summary: 'Delete building document' })
-  @ApiParam({ name: 'workspaceId', description: 'Building Workspace ID' })
-  @ApiParam({ name: 'id', description: 'Document ID' })
   async delete(
     @Param('workspaceId') workspaceId: string,
     @Param('id') id: string,
     @CurrentUser('id') userId: string,
+    @Req() request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any },
   ) {
+    this.assertCanManage(this.accessFrom(request));
     return this.documentsService.delete(workspaceId, id, userId);
   }
-}
 
+  private accessFrom(request: Request & { workspaceRole?: string; workspacePermissions?: string[]; user?: any }, user?: any): BuildingDocumentAccess {
+    const authenticatedUser = user ?? request.user;
+    return {
+      role: request.workspaceRole ?? '',
+      permissions: request.workspacePermissions ?? [],
+      isPlatformAdmin: authenticatedUser?.isPlatformAdmin === true,
+    };
+  }
+
+  private assertCanRead(access: BuildingDocumentAccess) {
+    if (access.isPlatformAdmin) return;
+    if (!['OWNER', 'MANAGER', 'RESIDENT'].includes(access.role.toUpperCase())) {
+      throw new ForbiddenException('This workspace role cannot access the building document repository');
+    }
+  }
+
+  private assertCanManage(access: BuildingDocumentAccess) {
+    if (access.isPlatformAdmin) return;
+    if (!['OWNER', 'MANAGER'].includes(access.role.toUpperCase()) || !access.permissions.includes('documents:manage')) {
+      throw new ForbiddenException('Only building owners and authorized managers may manage documents');
+    }
+  }
+
+  private mimeFor(filename: string) {
+    return ALLOWED_MIME_BY_EXTENSION[filename.slice(filename.lastIndexOf('.')).toLowerCase()] || 'application/octet-stream';
+  }
+}
